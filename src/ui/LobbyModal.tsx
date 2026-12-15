@@ -222,11 +222,11 @@ export function LobbyModal({
         className="pixel-box"
         style={{
           width: 'min(980px, 100%)',
-          height: 'min(660px, 88vh)',
+          height: 'min(660px, 92vh)',
           display: 'flex',
           flexDirection: 'column',
-          padding: '16px',
-          gap: '12px',
+          padding: '12px',
+          gap: '10px',
           overflow: 'hidden',
         }}
       >
@@ -236,11 +236,11 @@ export function LobbyModal({
             display: 'flex',
             alignItems: 'center',
             justifyContent: 'space-between',
-            flexWrap: 'wrap',
-            gap: '10px',
+            gap: '8px',
+            flexShrink: 0,
           }}
         >
-          <div style={{ display: 'flex', gap: '6px', flexWrap: 'wrap' }}>
+          <div style={{ display: 'flex', gap: '5px', overflowX: 'auto', flex: 1, minWidth: 0, whiteSpace: 'nowrap' }}>
             <button
               className="pixel-btn"
               style={{ background: tab === 'gacha' ? '#9b59b6' : '#3a3452' }}

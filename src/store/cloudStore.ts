@@ -158,15 +158,34 @@ export async function saveCloudProfile(
   profile: PlayerProfile
 ): Promise<void> {
   const lvl = getPlayerLevel(profile.xp).level;
-  await supabase.from('player_profiles').upsert(
-    {
+  const now = new Date().toISOString();
+
+  const { data: existing } = await supabase
+    .from('player_profiles')
+    .select('id')
+    .eq('id', userId)
+    .maybeSingle();
+
+  if (existing) {
+    const { error } = await supabase
+      .from('player_profiles')
+      .update({
+        username,
+        profile_data: profile,
+        updated_at: now,
+      })
+      .eq('id', userId);
+    if (error) console.error('Cloud profile update failed:', error.message);
+  } else {
+    const { error } = await supabase.from('player_profiles').insert({
       id: userId,
       username,
+      role: 'player',
       profile_data: profile,
-      updated_at: new Date().toISOString(),
-    },
-    { onConflict: 'id' }
-  );
+      updated_at: now,
+    });
+    if (error) console.error('Cloud profile insert failed:', error.message);
+  }
 
   await supabase.from('leaderboard_entries').upsert(
     {
@@ -176,7 +195,7 @@ export async function saveCloudProfile(
       best_infinite_wave: profile.bestInfiniteWave,
       best_tower_wave: profile.bestTowerWave,
       pvp_rating: profile.pvpRating,
-      updated_at: new Date().toISOString(),
+      updated_at: now,
     },
     { onConflict: 'user_id' }
   );

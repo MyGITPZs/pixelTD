@@ -366,18 +366,18 @@ export default function App() {
         height: '100vh',
         display: 'flex',
         flexDirection: 'column',
-        padding: '10px 14px',
-        gap: '10px',
+        padding: '6px 8px',
+        gap: '6px',
       }}
     >
-      {/* Top HUD (2 fixed rows — never overlaps, never shifts) */}
+      {/* Top HUD (2 fixed rows — responsive for desktop & mobile) */}
       <header
         className="pixel-box"
         style={{
           display: 'flex',
           flexDirection: 'column',
-          padding: '7px 12px',
-          gap: '6px',
+          padding: '6px 10px',
+          gap: '5px',
           flexShrink: 0,
         }}
       >
@@ -387,18 +387,19 @@ export default function App() {
             display: 'flex',
             alignItems: 'center',
             justifyContent: 'space-between',
-            gap: '10px',
-            minHeight: '28px',
+            gap: '8px',
+            minHeight: '26px',
+            overflowX: 'auto',
           }}
         >
-          <div style={{ display: 'flex', alignItems: 'center', gap: '10px', whiteSpace: 'nowrap' }}>
-            <span style={{ fontWeight: 900, color: 'var(--accent)', fontSize: '14px' }}>
+          <div style={{ display: 'flex', alignItems: 'center', gap: '8px', whiteSpace: 'nowrap', flexShrink: 0 }}>
+            <span style={{ fontWeight: 900, color: 'var(--accent)', fontSize: '13px' }}>
               ANIME PIXEL DEFENSE
             </span>
             <span
               style={{
-                fontSize: '11px',
-                padding: '2px 6px',
+                fontSize: '10px',
+                padding: '2px 5px',
                 background: currentUser.role === 'admin' ? '#ffce60' : '#2d2742',
                 color: currentUser.role === 'admin' ? '#0a0810' : '#7df9ff',
                 fontWeight: 800,
@@ -408,28 +409,28 @@ export default function App() {
               {currentUser.username}
               {currentUser.role === 'admin' ? ' [ADMIN]' : ''}
             </span>
-            <div style={{ display: 'flex', gap: '12px', fontSize: '12px', fontWeight: 700 }}>
-              <span style={{ color: '#e8424e', minWidth: '84px' }}>
-                HP: {hud.baseHp}/{hud.maxBaseHp}
+            <div style={{ display: 'flex', gap: '8px', fontSize: '11px', fontWeight: 700 }}>
+              <span style={{ color: '#e8424e' }}>
+                HP:{hud.baseHp}/{hud.maxBaseHp}
               </span>
-              <span style={{ color: '#ffce60', minWidth: '88px' }}>
-                GOLD: {formatCompactNumber(hud.gold)}G
+              <span style={{ color: '#ffce60' }}>
+                GOLD:{formatCompactNumber(hud.gold)}G
               </span>
-              <span style={{ color: '#4aa3ff', minWidth: '86px' }}>
-                WAVE: {hud.wave}
-                {hud.totalWaves ? `/${hud.totalWaves}` : ' (INF)'}
+              <span style={{ color: '#4aa3ff' }}>
+                W:{hud.wave}
+                {hud.totalWaves ? `/${hud.totalWaves}` : '(INF)'}
               </span>
-              <span style={{ color: '#7df9ff', minWidth: '82px' }}>
-                GEMS: {formatCompactNumber(profile.gems)}
+              <span style={{ color: '#7df9ff' }}>
+                GEMS:{formatCompactNumber(profile.gems)}
               </span>
             </div>
           </div>
 
-          <div style={{ display: 'flex', alignItems: 'center', gap: '6px', flexShrink: 0 }}>
+          <div style={{ display: 'flex', alignItems: 'center', gap: '4px', flexShrink: 0, whiteSpace: 'nowrap' }}>
             {currentUser.role === 'admin' && (
               <button
                 className="pixel-btn"
-                style={{ background: '#ffce60', color: '#0a0810', textShadow: 'none', fontSize: '11px', padding: '4px 8px' }}
+                style={{ background: '#ffce60', color: '#0a0810', textShadow: 'none', fontSize: '10px', padding: '4px 6px' }}
                 onClick={() => setShowAdmin(true)}
               >
                 ADMIN
@@ -437,7 +438,7 @@ export default function App() {
             )}
             <button
               className="pixel-btn"
-              style={{ background: '#468cff', fontSize: '11px', padding: '4px 8px' }}
+              style={{ background: '#468cff', fontSize: '10px', padding: '4px 6px' }}
               onClick={() => {
                 setLobbyTab('guide');
                 setShowLobby(true);
@@ -447,7 +448,7 @@ export default function App() {
             </button>
             <button
               className="pixel-btn"
-              style={{ background: muted ? '#574e75' : '#3a3452', fontSize: '11px', padding: '4px 8px', minWidth: '64px' }}
+              style={{ background: muted ? '#574e75' : '#3a3452', fontSize: '10px', padding: '4px 6px' }}
               onClick={() => {
                 sfx.muted = !muted;
                 setMuted(!muted);
@@ -457,14 +458,14 @@ export default function App() {
             </button>
             <button
               className="pixel-btn"
-              style={{ background: '#574e75', fontSize: '11px', padding: '4px 8px' }}
+              style={{ background: '#574e75', fontSize: '10px', padding: '4px 6px' }}
               onClick={handleResetMatch}
             >
               RESET
             </button>
             <button
               className="pixel-btn"
-              style={{ background: '#e8424e', fontSize: '11px', padding: '4px 8px' }}
+              style={{ background: '#e8424e', fontSize: '10px', padding: '4px 6px' }}
               onClick={handleLogout}
             >
               LOGOUT
@@ -478,11 +479,12 @@ export default function App() {
             display: 'flex',
             alignItems: 'center',
             justifyContent: 'space-between',
-            gap: '8px',
-            minHeight: '30px',
+            gap: '6px',
+            minHeight: '28px',
+            overflowX: 'auto',
           }}
         >
-          <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
+          <div style={{ display: 'flex', alignItems: 'center', gap: '5px', flexShrink: 0, whiteSpace: 'nowrap' }}>
             <select
               value={hud.mapId}
               disabled={hud.wave > 0}
@@ -491,10 +493,10 @@ export default function App() {
                 background: 'var(--panel-light)',
                 color: '#fff',
                 border: '2px solid #0a0810',
-                padding: '4px 8px',
+                padding: '4px 6px',
                 fontFamily: 'inherit',
                 fontWeight: 700,
-                fontSize: '11px',
+                fontSize: '10px',
                 opacity: hud.wave > 0 ? 0.55 : 1,
                 cursor: hud.wave > 0 ? 'not-allowed' : 'pointer',
               }}
@@ -517,9 +519,9 @@ export default function App() {
                       : hud.mode === 'infinite'
                         ? '#e67e22'
                         : '#468cff',
-                fontSize: '11px',
-                minWidth: '126px',
-                padding: '5px 8px',
+                fontSize: '10px',
+                minWidth: '108px',
+                padding: '4px 6px',
               }}
               onClick={() => {
                 const nextMode =
@@ -542,7 +544,7 @@ export default function App() {
             </button>
             <button
               className="pixel-btn"
-              style={{ background: '#9b59b6', fontSize: '11px', padding: '5px 10px', position: 'relative' }}
+              style={{ background: '#9b59b6', fontSize: '10px', padding: '4px 8px', whiteSpace: 'nowrap' }}
               onClick={() => {
                 setLobbyTab('gacha');
                 setShowLobby(true);
@@ -552,12 +554,12 @@ export default function App() {
               {claimCounts.total > 0 && (
                 <span
                   style={{
-                    marginLeft: '6px',
+                    marginLeft: '5px',
                     background: '#e8424e',
                     color: '#fff',
                     border: '1px solid #0a0810',
-                    padding: '0 5px',
-                    fontSize: '10px',
+                    padding: '0 4px',
+                    fontSize: '9px',
                     fontWeight: 900,
                   }}
                 >
@@ -567,10 +569,10 @@ export default function App() {
             </button>
           </div>
 
-          <div style={{ display: 'flex', alignItems: 'center', gap: '6px', flexShrink: 0 }}>
+          <div style={{ display: 'flex', alignItems: 'center', gap: '4px', flexShrink: 0, whiteSpace: 'nowrap' }}>
             <button
               className="pixel-btn"
-              style={{ background: '#38aa54', minWidth: '132px', fontSize: '11px', padding: '5px 8px' }}
+              style={{ background: '#38aa54', minWidth: '112px', fontSize: '10px', padding: '4px 6px' }}
               disabled={hud.waveActive || hud.status === 'victory' || hud.status === 'defeat'}
               onClick={() => engineRef.current?.startNextWave()}
             >
@@ -583,9 +585,9 @@ export default function App() {
             <button
               className="pixel-btn"
               style={{
-                minWidth: '44px',
-                fontSize: '11px',
-                padding: '5px 6px',
+                minWidth: '38px',
+                fontSize: '10px',
+                padding: '4px 5px',
                 background:
                   hud.speedMultiplier === 10
                     ? '#ffce60'
@@ -605,26 +607,26 @@ export default function App() {
             </button>
             <button
               className="pixel-btn"
-              style={{ background: hud.autoWave ? '#9b59b6' : '#3a3452', minWidth: '52px', fontSize: '11px', padding: '5px 6px' }}
+              style={{ background: hud.autoWave ? '#9b59b6' : '#3a3452', fontSize: '10px', padding: '4px 6px' }}
               onClick={() => engineRef.current?.toggleAutoWave()}
             >
               AUTO
             </button>
             <button
               className="pixel-btn"
-              style={{ background: hud.autoSkip ? '#e67e22' : '#3a3452', minWidth: '76px', fontSize: '11px', padding: '5px 6px' }}
+              style={{ background: hud.autoSkip ? '#e67e22' : '#3a3452', fontSize: '10px', padding: '4px 6px' }}
               onClick={() => engineRef.current?.toggleAutoSkip()}
               title="เริ่ม Wave ถัดไปทันทีเมื่อศัตรูเกิดครบ"
             >
-              SKIP: {hud.autoSkip ? 'ON' : 'OFF'}
+              SKIP:{hud.autoSkip ? 'ON' : 'OFF'}
             </button>
             <button
               className="pixel-btn"
-              style={{ background: hud.autoRetry ? '#38aa54' : '#3a3452', minWidth: '82px', fontSize: '11px', padding: '5px 6px' }}
+              style={{ background: hud.autoRetry ? '#38aa54' : '#3a3452', fontSize: '10px', padding: '4px 6px' }}
               onClick={() => engineRef.current?.toggleAutoRetry()}
               title="เล่นใหม่อัตโนมัติเมื่อจบด่าน"
             >
-              RETRY: {hud.autoRetry ? 'ON' : 'OFF'}
+              RETRY:{hud.autoRetry ? 'ON' : 'OFF'}
             </button>
           </div>
         </div>
@@ -750,12 +752,12 @@ export default function App() {
         <aside
           className="pixel-box"
           style={{
-            width: '270px',
+            width: 'clamp(205px, 27vw, 270px)',
             flexShrink: 0,
-            padding: '12px',
+            padding: '10px',
             display: 'flex',
             flexDirection: 'column',
-            gap: '8px',
+            gap: '7px',
             overflowY: 'auto',
           }}
         >
@@ -1026,13 +1028,14 @@ export default function App() {
           display: 'flex',
           alignItems: 'center',
           justifyContent: 'space-between',
-          gap: '10px',
-          padding: '8px 12px',
-          height: '72px',
+          gap: '8px',
+          padding: '6px 10px',
+          height: '66px',
           flexShrink: 0,
+          overflow: 'hidden',
         }}
       >
-        <div style={{ display: 'flex', alignItems: 'center', gap: '8px', overflowX: 'auto', flex: 1, minWidth: 0 }}>
+        <div style={{ display: 'flex', alignItems: 'center', gap: '6px', overflowX: 'auto', flex: 1, minWidth: 0 }}>
           {equippedUnits.map((owned, idx) => {
             const cfg = UNIT_MAP[owned.configId];
             if (!cfg) return null;
@@ -1049,8 +1052,9 @@ export default function App() {
                 className="pixel-btn"
                 onClick={() => setPlacingUid(isSelected ? null : owned.uid)}
                 style={{
-                  width: '175px',
+                  width: '158px',
                   flexShrink: 0,
+                  padding: '5px 7px',
                   textAlign: 'left',
                   background: isSelected ? '#3b3358' : 'var(--panel-light)',
                   borderColor: isSelected ? '#ffce60' : '#0a0810',
@@ -1095,28 +1099,27 @@ export default function App() {
             display: 'flex',
             alignItems: 'center',
             justifyContent: 'flex-end',
-            gap: '8px',
+            gap: '6px',
             flexShrink: 0,
-            minWidth: '240px',
           }}
         >
           {hud.timeStopTimer > 0 && (
-            <span style={{ fontSize: '11px', color: '#7df9ff', fontWeight: 800, whiteSpace: 'nowrap' }}>
-              ⏱ STOP {hud.timeStopTimer}s
+            <span style={{ fontSize: '10px', color: '#7df9ff', fontWeight: 800, whiteSpace: 'nowrap' }}>
+              ⏱{hud.timeStopTimer}s
             </span>
           )}
           {hud.overdriveTimer > 0 && (
-            <span style={{ fontSize: '11px', color: '#ffce60', fontWeight: 800, whiteSpace: 'nowrap' }}>
-              ⚡ OVERDRIVE {hud.overdriveTimer}s
+            <span style={{ fontSize: '10px', color: '#ffce60', fontWeight: 800, whiteSpace: 'nowrap' }}>
+              ⚡{hud.overdriveTimer}s
             </span>
           )}
           <button
             className="pixel-btn"
             style={{
               background: hud.autoSkill ? '#38aa54' : '#3a3452',
-              fontSize: '11px',
-              padding: '8px 12px',
-              minWidth: '124px',
+              fontSize: '10px',
+              padding: '7px 10px',
+              whiteSpace: 'nowrap',
             }}
             onClick={() => engineRef.current?.toggleAutoSkill()}
           >
