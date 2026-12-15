@@ -10,13 +10,13 @@ export type BannerType = 'standard' | 'featured';
 export type SummonCount = 1 | 10 | 50 | 100;
 
 export const SUMMON_COST_1 = 50;
-export const SUMMON_COST_10 = 450;
-export const SUMMON_COST_50 = 2250;
-export const SUMMON_COST_100 = 4500;
-export const FEATURED_COST_1 = 60;
-export const FEATURED_COST_10 = 540;
-export const FEATURED_COST_50 = 2700;
-export const FEATURED_COST_100 = 5400;
+export const SUMMON_COST_10 = 500;
+export const SUMMON_COST_50 = 2500;
+export const SUMMON_COST_100 = 5000;
+export const FEATURED_COST_1 = 100;
+export const FEATURED_COST_10 = 1000;
+export const FEATURED_COST_50 = 5000;
+export const FEATURED_COST_100 = 10000;
 
 export function getSummonCost(count: SummonCount, banner: BannerType): number {
   if (banner === 'featured') {
@@ -123,9 +123,9 @@ export const DAILY_MISSIONS: DailyMissionDef[] = [
 ];
 
 const PROMO_CODES: Record<string, { gems: number; tokens: number; label: string }> = {
-  PIXEL2026: { gems: 150, tokens: 2, label: '+150 Gems, +2 Trait Tokens' },
-  ANIME: { gems: 100, tokens: 0, label: '+100 Gems' },
-  SHINY: { gems: 0, tokens: 3, label: '+3 Trait Tokens' },
+  PIXEL: { gems: 1000, tokens: 50, label: '+1000 Gems, +50 Trait Tokens' },
+  FREE: { gems: 1000, tokens: 0, label: '+1000 Gems' },
+  REROLL: { gems: 0, tokens: 100, label: '+100 Trait Tokens' },
 };
 
 function todayKey(): string {
