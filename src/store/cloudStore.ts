@@ -212,3 +212,56 @@ export async function fetchGlobalLeaderboard(): Promise<CloudLeaderboardRow[]> {
   if (error || !data) return [];
   return data as CloudLeaderboardRow[];
 }
+
+
+export interface CloudPlayerRow {
+  id: string;
+  username: string;
+  role: 'player' | 'admin';
+  profile_data: PlayerProfile;
+}
+
+export async function fetchAllCloudProfiles(): Promise<CloudPlayerRow[]> {
+  const { data, error } = await supabase
+    .from('player_profiles')
+    .select('id, username, role, profile_data')
+    .order('username', { ascending: true });
+
+  if (error || !data) return [];
+  return data as CloudPlayerRow[];
+}
+
+export async function adminUpdateCloudProfile(
+  targetUserId: string,
+  targetUsername: string,
+  nextProfile: PlayerProfile
+): Promise<boolean> {
+  const now = new Date().toISOString();
+  const { error } = await supabase
+    .from('player_profiles')
+    .update({
+      profile_data: nextProfile,
+      updated_at: now,
+    })
+    .eq('id', targetUserId);
+
+  if (error) {
+    console.error('Admin cloud update failed:', error.message);
+    return false;
+  }
+
+  const lvl = getPlayerLevel(nextProfile.xp).level;
+  await supabase.from('leaderboard_entries').upsert(
+    {
+      user_id: targetUserId,
+      username: targetUsername,
+      player_level: lvl,
+      best_infinite_wave: nextProfile.bestInfiniteWave,
+      best_tower_wave: nextProfile.bestTowerWave,
+      pvp_rating: nextProfile.pvpRating,
+      updated_at: now,
+    },
+    { onConflict: 'user_id' }
+  );
+  return true;
+}

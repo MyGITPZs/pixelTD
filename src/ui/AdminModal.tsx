@@ -1,14 +1,13 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { TRAIT_CONFIGS } from '../config/traits';
 import { RARITY_COLORS, UNIT_CONFIGS } from '../config/units';
-import { getAccounts } from '../store/authStore';
 import {
-  adminGiveUnit,
-  adminGrantResources,
-  adminResetUser,
-  loadProfile,
-} from '../store/playerStore';
-import { PlayerProfile, TraitId } from '../types/game';
+  adminUpdateCloudProfile,
+  CloudPlayerRow,
+  fetchAllCloudProfiles,
+} from '../store/cloudStore';
+import { createStarterProfile, MAX_STARS, normalizeProfile } from '../store/playerStore';
+import { OwnedUnit, PlayerProfile, TraitId } from '../types/game';
 
 interface AdminModalProps {
   currentUsername: string;
@@ -27,7 +26,8 @@ export function AdminModal({
   onClearWave,
   onClose,
 }: AdminModalProps) {
-  const [accounts] = useState(() => getAccounts());
+  const [cloudAccounts, setCloudAccounts] = useState<CloudPlayerRow[]>([]);
+  const [loadingAccounts, setLoadingAccounts] = useState(true);
   const [targetUser, setTargetUser] = useState(currentUsername);
   const [customGems, setCustomGems] = useState(1000);
   const [customTokens, setCustomTokens] = useState(20);
@@ -37,40 +37,81 @@ export function AdminModal({
   const [shiny, setShiny] = useState(true);
   const [stars, setStars] = useState(5);
   const [statusMsg, setStatusMsg] = useState<string | null>(null);
-  const [refreshTick, setRefreshTick] = useState(0);
 
-  const syncIfCurrent = (nextProfile: PlayerProfile) => {
-    if (targetUser === currentUsername) {
+  const reloadAccounts = async () => {
+    setLoadingAccounts(true);
+    const rows = await fetchAllCloudProfiles();
+    setCloudAccounts(rows);
+    if (rows.length > 0 && !rows.some((r) => r.username === targetUser)) {
+      setTargetUser(rows[0].username);
+    }
+    setLoadingAccounts(false);
+  };
+
+  useEffect(() => {
+    void reloadAccounts();
+  }, []);
+
+  const getTargetRow = (username: string) =>
+    cloudAccounts.find((a) => a.username === username);
+
+  const applyCloudUpdate = async (row: CloudPlayerRow, nextProfile: PlayerProfile, msg: string) => {
+    const ok = await adminUpdateCloudProfile(row.id, row.username, nextProfile);
+    if (!ok) {
+      setStatusMsg(`อัปเดตฐานข้อมูลไม่สำเร็จ (เช็ค RLS Policy ใน Supabase)`);
+      return;
+    }
+    setCloudAccounts((prev) =>
+      prev.map((a) => (a.id === row.id ? { ...a, profile_data: nextProfile } : a))
+    );
+    if (row.username === currentUsername) {
       onProfileUpdated(nextProfile);
     }
-    setRefreshTick((t) => t + 1);
+    setStatusMsg(msg);
   };
 
-  const handleGrant = (gems: number, tokens: number) => {
-    const next = adminGrantResources(targetUser, gems, tokens);
-    syncIfCurrent(next);
-    setStatusMsg(`เสก +${gems} Gems, +${tokens} Tokens ให้ ${targetUser} สำเร็จ`);
+  const handleGrant = async (gems: number, tokens: number) => {
+    const row = getTargetRow(targetUser);
+    if (!row) return;
+    const base = normalizeProfile(row.profile_data);
+    const next: PlayerProfile = {
+      ...base,
+      gems: Math.max(0, base.gems + gems),
+      traitTokens: Math.max(0, base.traitTokens + tokens),
+    };
+    await applyCloudUpdate(row, next, `เสก +${gems} Gems, +${tokens} Tokens ให้ ${row.username} สำเร็จ`);
   };
 
-  const handleSpawnUnit = () => {
-    const next = adminGiveUnit(targetUser, unitId, shiny, stars, trait, trait2);
-    syncIfCurrent(next);
+  const handleSpawnUnit = async () => {
+    const row = getTargetRow(targetUser);
+    if (!row) return;
+    const base = normalizeProfile(row.profile_data);
+    const newUnit: OwnedUnit = {
+      uid: `u_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 7)}`,
+      configId: unitId,
+      shiny,
+      stars: Math.max(0, Math.min(MAX_STARS, stars)),
+      trait,
+      trait2: trait2 !== 'none' ? trait2 : undefined,
+    };
+    const next: PlayerProfile = {
+      ...base,
+      unlockedUnitIds: Array.from(new Set([...base.unlockedUnitIds, unitId])),
+      shinyUnitIds: shiny ? Array.from(new Set([...base.shinyUnitIds, unitId])) : base.shinyUnitIds,
+      inventory: [newUnit, ...base.inventory],
+    };
     const t2Label = trait2 !== 'none' ? ` + ${trait2}` : '';
-    setStatusMsg(
-      `เสก ${unitId} (${shiny ? 'Shiny ' : ''}★${stars}, ${trait}${t2Label}) ให้ ${targetUser} สำเร็จ`
+    await applyCloudUpdate(
+      row,
+      next,
+      `เสก ${unitId} (${shiny ? 'Shiny ' : ''}★${stars}, ${trait}${t2Label}) ให้ ${row.username} สำเร็จ`
     );
   };
 
-  const handleResetUser = (username: string) => {
-    const next = adminResetUser(username);
-    if (username === currentUsername) {
-      onProfileUpdated(next);
-    }
-    setRefreshTick((t) => t + 1);
-    setStatusMsg(`รีเซ็ตข้อมูลบัญชี ${username} เรียบร้อย`);
+  const handleResetUser = async (row: CloudPlayerRow) => {
+    const fresh = createStarterProfile();
+    await applyCloudUpdate(row, fresh, `รีเซ็ตข้อมูลบัญชี ${row.username} บน Cloud เรียบร้อย`);
   };
-
-  void refreshTick;
 
   return (
     <div
@@ -147,12 +188,19 @@ export function AdminModal({
                 fontWeight: 700,
               }}
             >
-              {accounts.map((a) => (
-                <option key={a.username} value={a.username}>
+              {cloudAccounts.map((a) => (
+                <option key={a.id} value={a.username}>
                   {a.username} ({a.role.toUpperCase()})
                 </option>
               ))}
             </select>
+            <button
+              className="pixel-btn"
+              style={{ background: '#468cff', fontSize: '11px', padding: '4px 8px' }}
+              onClick={() => void reloadAccounts()}
+            >
+              {loadingAccounts ? 'LOADING...' : 'REFRESH DB'}
+            </button>
           </div>
 
           <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap' }}>
@@ -397,14 +445,14 @@ export function AdminModal({
           }}
         >
           <strong style={{ fontSize: '13px', color: '#d0cae8' }}>
-            REGISTERED ACCOUNTS ({accounts.length})
+            CLOUD DATABASE ACCOUNTS ({cloudAccounts.length})
           </strong>
           <div style={{ display: 'grid', gap: '6px' }}>
-            {accounts.map((acc) => {
-              const p = loadProfile(acc.username);
+            {cloudAccounts.map((acc) => {
+              const p = normalizeProfile(acc.profile_data);
               return (
                 <div
-                  key={acc.username}
+                  key={acc.id}
                   style={{
                     background: '#161320',
                     padding: '6px 10px',
@@ -428,7 +476,7 @@ export function AdminModal({
                   <button
                     className="pixel-btn"
                     style={{ background: '#574e75', padding: '3px 8px', fontSize: '11px' }}
-                    onClick={() => handleResetUser(acc.username)}
+                    onClick={() => void handleResetUser(acc)}
                   >
                     RESET SAVE
                   </button>

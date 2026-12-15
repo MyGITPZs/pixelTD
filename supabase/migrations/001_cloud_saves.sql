@@ -65,3 +65,38 @@ create policy "Users can update own leaderboard entry"
   to authenticated
   using ((select auth.uid()) = user_id)
   with check ((select auth.uid()) = user_id);
+
+
+-- Admin access policies (read & update all player profiles from Admin Panel)
+create or replace function public.is_admin()
+returns boolean
+language sql
+stable
+security definer
+set search_path = public
+as $$
+  select exists (
+    select 1 from public.player_profiles
+    where id = (select auth.uid()) and role = 'admin'
+  );
+$$;
+
+create policy "Admins can view all profiles"
+  on public.player_profiles
+  for select
+  to authenticated
+  using (public.is_admin());
+
+create policy "Admins can update all profiles"
+  on public.player_profiles
+  for update
+  to authenticated
+  using (public.is_admin())
+  with check (public.is_admin());
+
+create policy "Admins can update all leaderboard entries"
+  on public.leaderboard_entries
+  for update
+  to authenticated
+  using (public.is_admin())
+  with check (public.is_admin());
