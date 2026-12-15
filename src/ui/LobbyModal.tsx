@@ -14,16 +14,14 @@ import {
   BOOST_ITEMS,
   DAILY_MISSIONS,
   EVOLVE_COST_GEMS,
-  FEATURED_COST_1,
-  FEATURED_COST_10,
   getClaimableCounts,
+  getSummonCost,
   getUnitSellGems,
   INDEX_REWARDS,
   InstantRerollResult,
   MAX_STARS,
   PITY_THRESHOLD,
-  SUMMON_COST_1,
-  SUMMON_COST_10,
+  SummonCount,
 } from '../store/playerStore';
 import { ActiveBoosts, ElementType, OwnedUnit, PlayerProfile, Rarity } from '../types/game';
 import { TraitRerollPanel } from './TraitRerollPanel';
@@ -41,7 +39,7 @@ interface LobbyModalProps {
   initialTab?: LobbyTab;
   onClose: () => void;
   onSummon: (
-    count: 1 | 10,
+    count: SummonCount,
     banner: BannerType,
     autoSellRarities: Rarity[]
   ) => { results: OwnedUnit[]; autoSoldCount: number; autoSoldGems: number } | null;
@@ -185,7 +183,7 @@ export function LobbyModal({
     }
   };
 
-  const handlePull = (count: 1 | 10) => {
+  const handlePull = (count: SummonCount) => {
     const autoSell: Rarity[] = [];
     if (autoSellRare) autoSell.push('Rare');
     if (autoSellEpic) autoSell.push('Epic');
@@ -401,27 +399,36 @@ export function LobbyModal({
               </div>
 
               <div style={{ display: 'flex', flexDirection: 'column', gap: '8px', alignItems: 'flex-end' }}>
-                <div style={{ display: 'flex', gap: '10px' }}>
-                  <button
-                    className="pixel-btn"
-                    style={{ background: '#468cff' }}
-                    disabled={
-                      profile.gems < (banner === 'featured' ? FEATURED_COST_1 : SUMMON_COST_1)
-                    }
-                    onClick={() => handlePull(1)}
-                  >
-                    SUMMON x1 ({banner === 'featured' ? FEATURED_COST_1 : SUMMON_COST_1} GEMS)
-                  </button>
-                  <button
-                    className="pixel-btn"
-                    style={{ background: '#ffce60', color: '#0a0810', textShadow: 'none' }}
-                    disabled={
-                      profile.gems < (banner === 'featured' ? FEATURED_COST_10 : SUMMON_COST_10)
-                    }
-                    onClick={() => handlePull(10)}
-                  >
-                    SUMMON x10 ({banner === 'featured' ? FEATURED_COST_10 : SUMMON_COST_10} GEMS)
-                  </button>
+                <div style={{ display: 'flex', gap: '6px', flexWrap: 'wrap', justifyContent: 'flex-end' }}>
+                  {([1, 10, 50, 100] as SummonCount[]).map((cnt) => {
+                    const cost = getSummonCost(cnt, banner);
+                    const bg =
+                      cnt === 100
+                        ? '#ff3b8b'
+                        : cnt === 50
+                          ? '#c77dff'
+                          : cnt === 10
+                            ? '#ffce60'
+                            : '#468cff';
+                    const darkText = cnt === 10 || cnt === 50;
+                    return (
+                      <button
+                        key={cnt}
+                        className="pixel-btn"
+                        style={{
+                          background: bg,
+                          color: darkText ? '#0a0810' : '#fff',
+                          textShadow: darkText ? 'none' : undefined,
+                          fontSize: '12px',
+                          padding: '6px 10px',
+                        }}
+                        disabled={profile.gems < cost}
+                        onClick={() => handlePull(cnt)}
+                      >
+                        x{cnt} ({cost}💎)
+                      </button>
+                    );
+                  })}
                 </div>
                 <div style={{ display: 'flex', gap: '12px', fontSize: '11px', color: '#d0cae8' }}>
                   <label style={{ display: 'flex', alignItems: 'center', gap: '4px', cursor: 'pointer' }}>
@@ -461,8 +468,27 @@ export function LobbyModal({
 
             {lastResults.length > 0 && (
               <div>
-                <div style={{ fontSize: '13px', fontWeight: 700, marginBottom: '8px', color: '#ffce60' }}>
-                  SUMMON RESULTS:
+                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '8px', marginBottom: '8px' }}>
+                  <span style={{ fontSize: '13px', fontWeight: 700, color: '#ffce60' }}>
+                    SUMMON RESULTS ({lastResults.length}):
+                  </span>
+                  {lastResults.length > 10 && (
+                    <div style={{ display: 'flex', gap: '8px', fontSize: '11px', fontWeight: 700 }}>
+                      {(['Secret', 'Mythic', 'Epic', 'Rare'] as Rarity[]).map((r) => {
+                        const c = lastResults.filter((u) => UNIT_MAP[u.configId]?.rarity === r).length;
+                        return c > 0 ? (
+                          <span key={r} style={{ color: RARITY_COLORS[r] }}>
+                            {r}: {c}
+                          </span>
+                        ) : null;
+                      })}
+                      {lastResults.some((u) => u.shiny) && (
+                        <span style={{ color: '#7df9ff' }}>
+                          ✦ Shiny: {lastResults.filter((u) => u.shiny).length}
+                        </span>
+                      )}
+                    </div>
+                  )}
                 </div>
                 <div
                   style={{

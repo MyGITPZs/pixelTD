@@ -7,11 +7,29 @@ import { getCurrentUser } from './authStore';
 const STORAGE_KEY = 'anime_pixel_defense_profile_v1';
 
 export type BannerType = 'standard' | 'featured';
+export type SummonCount = 1 | 10 | 50 | 100;
 
 export const SUMMON_COST_1 = 50;
 export const SUMMON_COST_10 = 450;
+export const SUMMON_COST_50 = 2250;
+export const SUMMON_COST_100 = 4500;
 export const FEATURED_COST_1 = 60;
 export const FEATURED_COST_10 = 540;
+export const FEATURED_COST_50 = 2700;
+export const FEATURED_COST_100 = 5400;
+
+export function getSummonCost(count: SummonCount, banner: BannerType): number {
+  if (banner === 'featured') {
+    if (count === 100) return FEATURED_COST_100;
+    if (count === 50) return FEATURED_COST_50;
+    if (count === 10) return FEATURED_COST_10;
+    return FEATURED_COST_1;
+  }
+  if (count === 100) return SUMMON_COST_100;
+  if (count === 50) return SUMMON_COST_50;
+  if (count === 10) return SUMMON_COST_10;
+  return SUMMON_COST_1;
+}
 export const PITY_THRESHOLD = 30;
 export const MAX_STARS = 5;
 export const EVOLVE_COST_GEMS = 100;
@@ -298,7 +316,7 @@ function pickUnitByRarity(rarity: Rarity, banner: BannerType) {
 
 export function summonGacha(
   profile: PlayerProfile,
-  count: 1 | 10,
+  count: SummonCount,
   banner: BannerType = 'standard',
   autoSellRarities: Rarity[] = []
 ): {
@@ -307,14 +325,7 @@ export function summonGacha(
   autoSoldCount: number;
   autoSoldGems: number;
 } | null {
-  const cost =
-    banner === 'featured'
-      ? count === 10
-        ? FEATURED_COST_10
-        : FEATURED_COST_1
-      : count === 10
-        ? SUMMON_COST_10
-        : SUMMON_COST_1;
+  const cost = getSummonCost(count, banner);
   if (profile.gems < cost) return null;
 
   let pity = profile.pityCount;
