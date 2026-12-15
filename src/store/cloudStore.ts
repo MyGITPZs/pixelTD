@@ -64,7 +64,7 @@ export async function cloudSignUp(
     user: {
       username,
       password: '',
-      role: username === 'admin' ? 'admin' : 'player',
+      role: 'player',
       createdAt: data.user.created_at,
     },
   };
@@ -92,7 +92,7 @@ export async function cloudSignIn(
     .eq('id', data.user.id)
     .maybeSingle();
 
-  const role = row?.role === 'admin' || username === 'admin' ? 'admin' : 'player';
+  const role = row?.role === 'admin' ? 'admin' : 'player';
 
   return {
     ok: true,
@@ -131,7 +131,7 @@ export async function cloudGetSessionUser(): Promise<{
     user: {
       username,
       password: '',
-      role: row?.role === 'admin' || username === 'admin' ? 'admin' : 'player',
+      role: row?.role === 'admin' ? 'admin' : 'player',
       createdAt: session.user.created_at,
     },
   };

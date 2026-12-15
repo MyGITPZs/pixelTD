@@ -10,26 +10,12 @@ export interface AuthAccount {
 const ACCOUNTS_KEY = 'anime_pixel_defense_accounts_v1';
 const SESSION_KEY = 'anime_pixel_defense_session_v1';
 
-const DEFAULT_ADMIN: AuthAccount = {
-  username: 'admin',
-  password: 'admin123',
-  role: 'admin',
-  createdAt: '2026-12-14T00:00:00.000Z',
-};
-
 export function getAccounts(): AuthAccount[] {
   try {
     const raw = localStorage.getItem(ACCOUNTS_KEY);
-    const list: AuthAccount[] = raw ? (JSON.parse(raw) as AuthAccount[]) : [];
-    const hasAdmin = list.some((a) => a.username === 'admin');
-    if (!hasAdmin) {
-      const seeded = [DEFAULT_ADMIN, ...list];
-      localStorage.setItem(ACCOUNTS_KEY, JSON.stringify(seeded));
-      return seeded;
-    }
-    return list;
+    return raw ? (JSON.parse(raw) as AuthAccount[]) : [];
   } catch {
-    return [DEFAULT_ADMIN];
+    return [];
   }
 }
 

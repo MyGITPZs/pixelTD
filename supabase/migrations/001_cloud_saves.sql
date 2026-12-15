@@ -27,7 +27,10 @@ create policy "Users can update own profile"
   for update
   to authenticated
   using ((select auth.uid()) = id)
-  with check ((select auth.uid()) = id);
+  with check (
+    (select auth.uid()) = id
+    and role = (select p.role from public.player_profiles p where p.id = (select auth.uid()))
+  );
 
 create table if not exists public.leaderboard_entries (
   user_id uuid primary key references auth.users(id) on delete cascade,
