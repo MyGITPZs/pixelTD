@@ -56,9 +56,9 @@ export function AdminModal({
     cloudAccounts.find((a) => a.username === username);
 
   const applyCloudUpdate = async (row: CloudPlayerRow, nextProfile: PlayerProfile, msg: string) => {
-    const ok = await adminUpdateCloudProfile(row.id, row.username, nextProfile);
-    if (!ok) {
-      setStatusMsg(`อัปเดตฐานข้อมูลไม่สำเร็จ (เช็ค RLS Policy ใน Supabase)`);
+    const res = await adminUpdateCloudProfile(row.id, row.username, nextProfile);
+    if (!res.ok) {
+      setStatusMsg(`อัปเดตไม่สำเร็จ: ${res.error ?? 'เช็ค RLS Policy ใน Supabase'}`);
       return;
     }
     setCloudAccounts((prev) =>

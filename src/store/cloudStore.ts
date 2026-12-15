@@ -253,7 +253,7 @@ export async function adminUpdateCloudProfile(
   targetUserId: string,
   targetUsername: string,
   nextProfile: PlayerProfile
-): Promise<boolean> {
+): Promise<{ ok: boolean; error?: string }> {
   const now = new Date().toISOString();
   const { error } = await supabase
     .from('player_profiles')
@@ -268,7 +268,7 @@ export async function adminUpdateCloudProfile(
 
   if (error) {
     console.error('Admin cloud update failed:', error.message);
-    return false;
+    return { ok: false, error: error.message };
   }
 
   const lvl = getPlayerLevel(nextProfile.xp).level;
@@ -284,5 +284,5 @@ export async function adminUpdateCloudProfile(
     },
     { onConflict: 'user_id' }
   );
-  return true;
+  return { ok: true };
 }
