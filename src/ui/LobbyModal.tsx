@@ -1296,7 +1296,7 @@ export function LobbyModal({
             >
               <strong style={{ color: '#7df9ff', fontSize: '14px' }}>REDEEM CODE</strong>
               <div style={{ fontSize: '11px', color: 'var(--muted)' }}>
-                ลองใช้โค้ด: <code>PIXEL2026</code>, <code>ANIME</code>, <code>SHINY</code>
+                ลองใช้โค้ด: <code>PIXEL</code>, <code>FREE</code>, <code>REROLL</code>
               </div>
               <div style={{ display: 'flex', gap: '8px' }}>
                 <input
