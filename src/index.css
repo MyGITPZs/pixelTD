@@ -1,0 +1,72 @@
+:root {
+  --bg: #12101a;
+  --panel: #1f1b2e;
+  --panel-light: #2d2742;
+  --border: #0a0810;
+  --accent: #ffce60;
+  --danger: #e8424e;
+  --success: #38aa54;
+  --info: #468cff;
+  --text: #f5f3ff;
+  --muted: #a69ec4;
+}
+
+* {
+  box-sizing: border-box;
+  user-select: none;
+  font-variant-numeric: tabular-nums;
+}
+
+body {
+  margin: 0;
+  background: var(--bg);
+  color: var(--text);
+  font-family: ui-monospace, 'Cascadia Code', 'Source Code Pro', Menlo, Consolas, monospace;
+  overflow: hidden;
+}
+
+::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+
+::-webkit-scrollbar-thumb {
+  background: #3a3452;
+}
+
+.pixel-box {
+  background: var(--panel);
+  border: 3px solid var(--border);
+  box-shadow:
+    inset 0 2px 0 rgba(255, 255, 255, 0.12),
+    inset 0 -3px 0 rgba(0, 0, 0, 0.4),
+    0 4px 0 rgba(0, 0, 0, 0.5);
+}
+
+.pixel-btn {
+  border: 2px solid var(--border);
+  color: #fff;
+  font-family: inherit;
+  font-weight: 700;
+  cursor: pointer;
+  padding: 6px 12px;
+  text-shadow: 1px 1px 0 #000;
+  box-shadow:
+    inset 0 2px 0 rgba(255, 255, 255, 0.28),
+    inset 0 -3px 0 rgba(0, 0, 0, 0.35);
+  transition: transform 0.06s ease, filter 0.1s ease;
+}
+
+.pixel-btn:hover:not(:disabled) {
+  filter: brightness(1.1);
+}
+
+.pixel-btn:active:not(:disabled) {
+  transform: translateY(2px);
+  box-shadow: inset 0 2px 0 rgba(0, 0, 0, 0.35);
+}
+
+.pixel-btn:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}

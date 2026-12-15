@@ -1,0 +1,951 @@
+import { BATTLE_PASS_TIERS } from '../config/battlepass';
+import { DOUBLE_TRAIT_CHANCE, rollRandomTrait } from '../config/traits';
+import { UNIT_CONFIGS, UNIT_MAP } from '../config/units';
+import { ActiveBoosts, GameMode, OwnedUnit, PlayerProfile, Rarity, TraitId } from '../types/game';
+import { getCurrentUser } from './authStore';
+
+const STORAGE_KEY = 'anime_pixel_defense_profile_v1';
+
+export type BannerType = 'standard' | 'featured';
+
+export const SUMMON_COST_1 = 50;
+export const SUMMON_COST_10 = 450;
+export const FEATURED_COST_1 = 60;
+export const FEATURED_COST_10 = 540;
+export const PITY_THRESHOLD = 30;
+export const MAX_STARS = 5;
+export const EVOLVE_COST_GEMS = 100;
+
+export interface AchievementDef {
+  id: string;
+  title: string;
+  description: string;
+  rewardGems: number;
+  rewardTokens: number;
+  isUnlocked: (p: PlayerProfile) => boolean;
+}
+
+export const ACHIEVEMENTS: AchievementDef[] = [
+  {
+    id: 'story_clear',
+    title: 'ผู้พิทักษ์มือใหม่',
+    description: 'เคลียร์โหมด Story ด่านใดก็ได้ 1 ครั้ง',
+    rewardGems: 150,
+    rewardTokens: 2,
+    isUnlocked: (p) => p.clearedMapIds.length >= 1,
+  },
+  {
+    id: 'frost_clear',
+    title: 'ผู้พิชิตแดนน้ำแข็ง',
+    description: 'เคลียร์ด่าน Frostbite Pass ในโหมด Story',
+    rewardGems: 250,
+    rewardTokens: 3,
+    isUnlocked: (p) => p.clearedMapIds.includes('frost_pass'),
+  },
+  {
+    id: 'inf_20',
+    title: 'ไร้ขีดจำกัด',
+    description: 'ไปถึง Wave 20 ในโหมด Infinite',
+    rewardGems: 300,
+    rewardTokens: 5,
+    isUnlocked: (p) => p.bestInfiniteWave >= 20,
+  },
+  {
+    id: 'shiny_1',
+    title: 'ประกายแสงหายาก',
+    description: 'ครอบครองตัวละคร Shiny อย่างน้อย 1 ตัว',
+    rewardGems: 120,
+    rewardTokens: 2,
+    isUnlocked: (p) => p.shinyUnitIds.length >= 1,
+  },
+  {
+    id: 'evolve_1',
+    title: 'การตื่นรู้ขั้นสุด',
+    description: 'วิวัฒนาการตัวละครเป็นร่าง 2 (Evolve) 1 ครั้ง',
+    rewardGems: 200,
+    rewardTokens: 3,
+    isUnlocked: (p) => p.evolvedCount >= 1,
+  },
+];
+
+export interface DailyMissionDef {
+  id: string;
+  title: string;
+  target: number;
+  field: 'kills' | 'wavesCleared' | 'upgrades';
+  rewardGems: number;
+  rewardTokens: number;
+}
+
+export const DAILY_MISSIONS: DailyMissionDef[] = [
+  {
+    id: 'daily_kills',
+    title: 'กำจัดศัตรู 40 ตัว',
+    target: 40,
+    field: 'kills',
+    rewardGems: 80,
+    rewardTokens: 1,
+  },
+  {
+    id: 'daily_waves',
+    title: 'เคลียร์ 5 Waves',
+    target: 5,
+    field: 'wavesCleared',
+    rewardGems: 100,
+    rewardTokens: 1,
+  },
+  {
+    id: 'daily_upgrades',
+    title: 'อัปเกรดยูนิตในด่าน 5 ครั้ง',
+    target: 5,
+    field: 'upgrades',
+    rewardGems: 70,
+    rewardTokens: 2,
+  },
+];
+
+const PROMO_CODES: Record<string, { gems: number; tokens: number; label: string }> = {
+  PIXEL2026: { gems: 150, tokens: 2, label: '+150 Gems, +2 Trait Tokens' },
+  ANIME: { gems: 100, tokens: 0, label: '+100 Gems' },
+  SHINY: { gems: 0, tokens: 3, label: '+3 Trait Tokens' },
+};
+
+function todayKey(): string {
+  return new Date().toISOString().slice(0, 10);
+}
+
+function makeUid(): string {
+  return `u_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 7)}`;
+}
+
+export function createStarterProfile(): PlayerProfile {
+  const starterUnits: OwnedUnit[] = [
+    { uid: 'starter_kenshin', configId: 'kenshin', trait: 'none', shiny: false, stars: 0 },
+    { uid: 'starter_yukina', configId: 'yukina', trait: 'none', shiny: false, stars: 0 },
+    { uid: 'starter_homura', configId: 'homura', trait: 'none', shiny: false, stars: 0 },
+    { uid: 'starter_broker', configId: 'businessman', trait: 'none', shiny: false, stars: 0 },
+  ];
+  return {
+    gems: 500,
+    traitTokens: 6,
+    pityCount: 0,
+    bestInfiniteWave: 0,
+    bestTowerWave: 0,
+    xp: 0,
+    bpXp: 0,
+    claimedBpTiers: [],
+    winStreak: 0,
+    unlockedUnitIds: starterUnits.map((u) => u.configId),
+    shinyUnitIds: [],
+    redeemedCodes: [],
+    clearedMapIds: [],
+    evolvedCount: 0,
+    claimedAchievements: [],
+    claimedIndexRewards: [],
+    teamPresets: [],
+    boosts: { luckyPulls: 0, shinyPulls: 0, gemMatches: 0 },
+    pvpWins: 0,
+    pvpRating: 1000,
+    daily: {
+      date: todayKey(),
+      kills: 0,
+      wavesCleared: 0,
+      upgrades: 0,
+      claimedIds: [],
+    },
+    inventory: starterUnits,
+    loadoutIds: starterUnits.map((u) => u.uid),
+  };
+}
+
+function profileKey(username?: string): string {
+  const user = username ?? getCurrentUser()?.username ?? 'guest';
+  return `${STORAGE_KEY}_${user}`;
+}
+
+export function loadProfile(username?: string): PlayerProfile {
+  try {
+    const raw = localStorage.getItem(profileKey(username));
+    if (!raw) return createStarterProfile();
+    const parsed = JSON.parse(raw) as Partial<PlayerProfile>;
+    if (!Array.isArray(parsed.inventory) || parsed.inventory.length === 0) {
+      return createStarterProfile();
+    }
+
+    const inventory: OwnedUnit[] = parsed.inventory.map((u) => ({
+      ...u,
+      stars: u.stars ?? 0,
+      evolved: Boolean(u.evolved),
+    }));
+
+    const today = todayKey();
+    const daily =
+      parsed.daily && parsed.daily.date === today
+        ? parsed.daily
+        : { date: today, kills: 0, wavesCleared: 0, upgrades: 0, claimedIds: [] };
+
+    const unlocked = new Set(parsed.unlockedUnitIds ?? []);
+    const shinies = new Set(parsed.shinyUnitIds ?? []);
+    for (const u of inventory) {
+      unlocked.add(u.configId);
+      if (u.shiny) shinies.add(u.configId);
+    }
+
+    return {
+      gems: parsed.gems ?? 500,
+      traitTokens: parsed.traitTokens ?? 6,
+      pityCount: parsed.pityCount ?? 0,
+      bestInfiniteWave: parsed.bestInfiniteWave ?? 0,
+      bestTowerWave: parsed.bestTowerWave ?? 0,
+      xp: parsed.xp ?? 0,
+      bpXp: parsed.bpXp ?? 0,
+      claimedBpTiers: parsed.claimedBpTiers ?? [],
+      winStreak: parsed.winStreak ?? 0,
+      unlockedUnitIds: Array.from(unlocked),
+      shinyUnitIds: Array.from(shinies),
+      redeemedCodes: parsed.redeemedCodes ?? [],
+      clearedMapIds: parsed.clearedMapIds ?? [],
+      evolvedCount: parsed.evolvedCount ?? 0,
+      claimedAchievements: parsed.claimedAchievements ?? [],
+      claimedIndexRewards: parsed.claimedIndexRewards ?? [],
+      teamPresets: parsed.teamPresets ?? [],
+      boosts: parsed.boosts ?? { luckyPulls: 0, shinyPulls: 0, gemMatches: 0 },
+      pvpWins: parsed.pvpWins ?? 0,
+      pvpRating: parsed.pvpRating ?? 1000,
+      daily,
+      inventory,
+      loadoutIds: parsed.loadoutIds ?? inventory.slice(0, 4).map((u) => u.uid),
+    };
+  } catch {
+    return createStarterProfile();
+  }
+}
+
+export function saveProfile(profile: PlayerProfile, username?: string) {
+  try {
+    localStorage.setItem(profileKey(username), JSON.stringify(profile));
+  } catch {
+    // Ignore storage quota errors
+  }
+}
+
+export function adminGrantResources(
+  targetUsername: string,
+  gemsDelta: number,
+  tokensDelta: number
+): PlayerProfile {
+  const p = loadProfile(targetUsername);
+  const next: PlayerProfile = {
+    ...p,
+    gems: Math.max(0, p.gems + gemsDelta),
+    traitTokens: Math.max(0, p.traitTokens + tokensDelta),
+  };
+  saveProfile(next, targetUsername);
+  return next;
+}
+
+export function adminGiveUnit(
+  targetUsername: string,
+  configId: string,
+  shiny: boolean,
+  stars: number,
+  trait: TraitId,
+  trait2?: TraitId
+): PlayerProfile {
+  const p = loadProfile(targetUsername);
+  const newUnit: OwnedUnit = {
+    uid: makeUid(),
+    configId,
+    shiny,
+    stars: Math.max(0, Math.min(MAX_STARS, stars)),
+    trait,
+    trait2: trait2 && trait2 !== 'none' ? trait2 : undefined,
+  };
+  const unlocked = Array.from(new Set([...p.unlockedUnitIds, configId]));
+  const shinies = shiny
+    ? Array.from(new Set([...p.shinyUnitIds, configId]))
+    : p.shinyUnitIds;
+
+  const next: PlayerProfile = {
+    ...p,
+    unlockedUnitIds: unlocked,
+    shinyUnitIds: shinies,
+    inventory: [newUnit, ...p.inventory],
+  };
+  saveProfile(next, targetUsername);
+  return next;
+}
+
+export function adminResetUser(targetUsername: string): PlayerProfile {
+  const fresh = createStarterProfile();
+  saveProfile(fresh, targetUsername);
+  return fresh;
+}
+
+function pickUnitByRarity(rarity: Rarity, banner: BannerType) {
+  if (banner === 'featured' && rarity === 'Mythic' && Math.random() < 0.65) {
+    const featuredIds = ['natsu', 'raiden', 'vampire', 'sun_swordsman'];
+    const pick = featuredIds[Math.floor(Math.random() * featuredIds.length)];
+    const found = UNIT_MAP[pick];
+    if (found) return found;
+  }
+  const pool = UNIT_CONFIGS.filter((u) => u.rarity === rarity);
+  return pool[Math.floor(Math.random() * pool.length)] ?? UNIT_CONFIGS[0];
+}
+
+export function summonGacha(
+  profile: PlayerProfile,
+  count: 1 | 10,
+  banner: BannerType = 'standard',
+  autoSellRarities: Rarity[] = []
+): {
+  profile: PlayerProfile;
+  results: OwnedUnit[];
+  autoSoldCount: number;
+  autoSoldGems: number;
+} | null {
+  const cost =
+    banner === 'featured'
+      ? count === 10
+        ? FEATURED_COST_10
+        : FEATURED_COST_1
+      : count === 10
+        ? SUMMON_COST_10
+        : SUMMON_COST_1;
+  if (profile.gems < cost) return null;
+
+  let pity = profile.pityCount;
+  let luckyLeft = profile.boosts.luckyPulls;
+  let shinyLeft = profile.boosts.shinyPulls;
+  const results: OwnedUnit[] = [];
+  const keptUnits: OwnedUnit[] = [];
+  let autoSoldCount = 0;
+  let autoSoldGems = 0;
+  const autoSellSet = new Set(autoSellRarities);
+  const unlocked = new Set(profile.unlockedUnitIds);
+  const shinies = new Set(profile.shinyUnitIds);
+
+  const baseSecret = banner === 'featured' ? 0.008 : 0.003;
+  const baseMythic = banner === 'featured' ? 0.052 : 0.04;
+  const epicRate = banner === 'featured' ? 0.28 : 0.26;
+
+  for (let i = 0; i < count; i++) {
+    const luckyMult = luckyLeft > 0 ? 2 : 1;
+    if (luckyLeft > 0) luckyLeft -= 1;
+    const shinyRate = shinyLeft > 0 ? 0.12 : 0.06;
+    if (shinyLeft > 0) shinyLeft -= 1;
+
+    const secretRate = baseSecret * luckyMult;
+    const mythicRate = baseMythic * luckyMult;
+
+    pity += 1;
+    let rarity: Rarity = 'Rare';
+    if (pity >= PITY_THRESHOLD) {
+      rarity = Math.random() < (banner === 'featured' ? 0.12 : 0.05) ? 'Secret' : 'Mythic';
+      pity = 0;
+    } else {
+      const roll = Math.random();
+      if (roll < secretRate) {
+        rarity = 'Secret';
+        pity = 0;
+      } else if (roll < secretRate + mythicRate) {
+        rarity = 'Mythic';
+        pity = 0;
+      } else if (roll < secretRate + mythicRate + epicRate) {
+        rarity = 'Epic';
+      }
+    }
+
+    const cfg = pickUnitByRarity(rarity, banner);
+    const shiny = Math.random() < shinyRate;
+    unlocked.add(cfg.id);
+    if (shiny) shinies.add(cfg.id);
+
+    const pulled: OwnedUnit = {
+      uid: makeUid(),
+      configId: cfg.id,
+      trait: 'none',
+      shiny,
+      stars: 0,
+    };
+    results.push(pulled);
+
+    if (!shiny && autoSellSet.has(cfg.rarity)) {
+      autoSoldCount += 1;
+      autoSoldGems += SELL_GEMS_BY_RARITY[cfg.rarity];
+    } else {
+      keptUnits.push(pulled);
+    }
+  }
+
+  const nextProfile: PlayerProfile = {
+    ...profile,
+    gems: profile.gems - cost + autoSoldGems,
+    pityCount: pity,
+    boosts: { ...profile.boosts, luckyPulls: luckyLeft, shinyPulls: shinyLeft },
+    unlockedUnitIds: Array.from(unlocked),
+    shinyUnitIds: Array.from(shinies),
+    inventory: [...keptUnits, ...profile.inventory],
+  };
+  saveProfile(nextProfile);
+  return { profile: nextProfile, results, autoSoldCount, autoSoldGems };
+}
+
+export interface InstantRerollResult {
+  profile: PlayerProfile;
+  unit: OwnedUnit;
+  rollsUsed: number;
+  stoppedEarly: boolean;
+  doubleCount: number;
+  trait1Counts: Partial<Record<TraitId, number>>;
+  trait2Counts: Partial<Record<TraitId, number>>;
+}
+
+export const MAX_INSTANT_ROLLS = 10000;
+
+export function instantRerollUnitTrait(
+  profile: PlayerProfile,
+  uid: string,
+  maxRolls: number,
+  stopCheck?: (unit: OwnedUnit) => boolean
+): InstantRerollResult | null {
+  const count = Math.min(Math.max(1, Math.floor(maxRolls)), profile.traitTokens, MAX_INSTANT_ROLLS);
+  if (count < 1) return null;
+  const idx = profile.inventory.findIndex((u) => u.uid === uid);
+  if (idx === -1) return null;
+
+  const scratch: OwnedUnit = { ...profile.inventory[idx] };
+  let rollsUsed = 0;
+  let doubleCount = 0;
+  let stoppedEarly = false;
+  const trait1Counts: Partial<Record<TraitId, number>> = {};
+  const trait2Counts: Partial<Record<TraitId, number>> = {};
+
+  for (let i = 0; i < count; i++) {
+    const nextTrait = rollRandomTrait(scratch.trait);
+    const hasDouble = Math.random() < DOUBLE_TRAIT_CHANCE;
+    const nextTrait2 = hasDouble ? rollRandomTrait() : undefined;
+
+    scratch.trait = nextTrait;
+    scratch.trait2 = nextTrait2;
+    rollsUsed += 1;
+    trait1Counts[nextTrait] = (trait1Counts[nextTrait] ?? 0) + 1;
+    if (nextTrait2) {
+      doubleCount += 1;
+      trait2Counts[nextTrait2] = (trait2Counts[nextTrait2] ?? 0) + 1;
+    }
+
+    if (stopCheck && stopCheck(scratch)) {
+      stoppedEarly = true;
+      break;
+    }
+  }
+
+  const nextInventory = [...profile.inventory];
+  nextInventory[idx] = { ...scratch };
+
+  const nextProfile: PlayerProfile = {
+    ...profile,
+    traitTokens: profile.traitTokens - rollsUsed,
+    inventory: nextInventory,
+  };
+  saveProfile(nextProfile);
+
+  return {
+    profile: nextProfile,
+    unit: nextInventory[idx],
+    rollsUsed,
+    stoppedEarly,
+    doubleCount,
+    trait1Counts,
+    trait2Counts,
+  };
+}
+
+export function rerollUnitTrait(
+  profile: PlayerProfile,
+  uid: string
+): PlayerProfile | null {
+  if (profile.traitTokens < 1) return null;
+  const idx = profile.inventory.findIndex((u) => u.uid === uid);
+  if (idx === -1) return null;
+
+  const target = profile.inventory[idx];
+  const nextTrait = rollRandomTrait(target.trait);
+  const hasDouble = Math.random() < DOUBLE_TRAIT_CHANCE;
+  const nextTrait2 = hasDouble ? rollRandomTrait() : undefined;
+
+  const nextInventory = [...profile.inventory];
+  nextInventory[idx] = { ...target, trait: nextTrait, trait2: nextTrait2 };
+
+  const nextProfile: PlayerProfile = {
+    ...profile,
+    traitTokens: profile.traitTokens - 1,
+    inventory: nextInventory,
+  };
+  saveProfile(nextProfile);
+  return nextProfile;
+}
+
+export function fuseDuplicateUnit(profile: PlayerProfile, targetUid: string): PlayerProfile | null {
+  const targetIdx = profile.inventory.findIndex((u) => u.uid === targetUid);
+  if (targetIdx === -1) return null;
+  const target = profile.inventory[targetIdx];
+  if (target.stars >= MAX_STARS) return null;
+
+  const dupeIdx = profile.inventory.findIndex(
+    (u) =>
+      u.uid !== targetUid &&
+      u.configId === target.configId &&
+      !profile.loadoutIds.includes(u.uid)
+  );
+  if (dupeIdx === -1) return null;
+
+  const nextInventory = profile.inventory
+    .map((u, idx) => (idx === targetIdx ? { ...u, stars: u.stars + 1 } : u))
+    .filter((_, idx) => idx !== dupeIdx);
+
+  const nextProfile: PlayerProfile = {
+    ...profile,
+    inventory: nextInventory,
+  };
+  saveProfile(nextProfile);
+  return nextProfile;
+}
+
+export function evolveUnit(profile: PlayerProfile, uid: string): PlayerProfile | null {
+  if (profile.gems < EVOLVE_COST_GEMS) return null;
+  const idx = profile.inventory.findIndex((u) => u.uid === uid);
+  if (idx === -1) return null;
+  const target = profile.inventory[idx];
+  if (target.stars < MAX_STARS || target.evolved) return null;
+
+  const nextInventory = [...profile.inventory];
+  nextInventory[idx] = { ...target, evolved: true };
+
+  const nextProfile: PlayerProfile = {
+    ...profile,
+    gems: profile.gems - EVOLVE_COST_GEMS,
+    evolvedCount: profile.evolvedCount + 1,
+    inventory: nextInventory,
+  };
+  saveProfile(nextProfile);
+  return nextProfile;
+}
+
+export function claimAchievement(
+  profile: PlayerProfile,
+  achievementId: string
+): PlayerProfile | null {
+  const ach = ACHIEVEMENTS.find((a) => a.id === achievementId);
+  if (!ach) return null;
+  if (profile.claimedAchievements.includes(achievementId)) return null;
+  if (!ach.isUnlocked(profile)) return null;
+
+  const nextProfile: PlayerProfile = {
+    ...profile,
+    gems: profile.gems + ach.rewardGems,
+    traitTokens: profile.traitTokens + ach.rewardTokens,
+    claimedAchievements: [...profile.claimedAchievements, achievementId],
+  };
+  saveProfile(nextProfile);
+  return nextProfile;
+}
+
+export function toggleEquipUnit(profile: PlayerProfile, uid: string): PlayerProfile {
+  const isEquipped = profile.loadoutIds.includes(uid);
+  let nextLoadout: string[];
+
+  if (isEquipped) {
+    if (profile.loadoutIds.length <= 1) return profile;
+    nextLoadout = profile.loadoutIds.filter((id) => id !== uid);
+  } else {
+    if (profile.loadoutIds.length >= 6) return profile;
+    nextLoadout = [...profile.loadoutIds, uid];
+  }
+
+  const nextProfile: PlayerProfile = { ...profile, loadoutIds: nextLoadout };
+  saveProfile(nextProfile);
+  return nextProfile;
+}
+
+export const SELL_GEMS_BY_RARITY: Record<Rarity, number> = {
+  Rare: 15,
+  Epic: 35,
+  Mythic: 100,
+  Secret: 250,
+};
+
+export function getUnitSellGems(unit: OwnedUnit): number {
+  const cfg = UNIT_MAP[unit.configId];
+  const base = cfg ? SELL_GEMS_BY_RARITY[cfg.rarity] : 15;
+  const shinyBonus = unit.shiny ? 15 : 0;
+  const starBonus = unit.stars * 10;
+  return base + shinyBonus + starBonus;
+}
+
+export function sellUnits(
+  profile: PlayerProfile,
+  uids: string[]
+): { profile: PlayerProfile; gemsEarned: number; soldCount: number } | null {
+  if (uids.length === 0) return null;
+  const sellSet = new Set(uids);
+  let gemsEarned = 0;
+  let soldCount = 0;
+
+  const nextInventory = profile.inventory.filter((u) => {
+    if (!sellSet.has(u.uid) || profile.loadoutIds.includes(u.uid)) {
+      return true;
+    }
+    gemsEarned += getUnitSellGems(u);
+    soldCount += 1;
+    return false;
+  });
+
+  if (soldCount === 0) return null;
+
+  const nextProfile: PlayerProfile = {
+    ...profile,
+    gems: profile.gems + gemsEarned,
+    inventory: nextInventory,
+  };
+  saveProfile(nextProfile);
+  return { profile: nextProfile, gemsEarned, soldCount };
+}
+
+export function grantMatchRewards(
+  profile: PlayerProfile,
+  victory: boolean,
+  wavesCleared: number,
+  mode: GameMode,
+  killsInMatch: number,
+  upgradesInMatch: number,
+  mapId = 'pixel_valley'
+): { profile: PlayerProfile; gemsEarned: number; tokensEarned: number } {
+  const hasGemBoost = profile.boosts.gemMatches > 0;
+  let baseGems: number;
+  let tokensEarned: number;
+
+  if (mode === 'infinite') {
+    baseGems = 25 + wavesCleared * 15 + Math.floor(wavesCleared * wavesCleared * 0.45);
+    tokensEarned = Math.floor(wavesCleared / 5) + Math.floor(wavesCleared / 15);
+  } else if (mode === 'tower') {
+    baseGems = 30 + wavesCleared * 28;
+    tokensEarned = wavesCleared >= 1 ? Math.max(1, Math.floor(wavesCleared * 0.8)) : 0;
+  } else if (mode === 'challenge') {
+    baseGems = 40 + wavesCleared * 20 + (victory ? 250 : 0);
+    tokensEarned = victory ? 8 : wavesCleared >= 5 ? 2 : 0;
+  } else {
+    baseGems = 20 + wavesCleared * 12 + (victory ? 120 : 0);
+    tokensEarned = victory ? 3 : wavesCleared >= 5 ? 1 : 0;
+  }
+
+  const streakMult = 1 + Math.min(0.5, profile.winStreak * 0.05);
+  const boostMult = hasGemBoost ? 1.5 : 1.0;
+  const gemsEarned = Math.round(baseGems * boostMult * streakMult);
+  const xpEarned = wavesCleared * 18 + (victory ? 60 : 0);
+
+  const today = todayKey();
+  const baseDaily =
+    profile.daily.date === today
+      ? profile.daily
+      : { date: today, kills: 0, wavesCleared: 0, upgrades: 0, claimedIds: [] };
+
+  const nextClearedMaps =
+    victory && mode === 'story' && !profile.clearedMapIds.includes(mapId)
+      ? [...profile.clearedMapIds, mapId]
+      : profile.clearedMapIds;
+
+  const nextProfile: PlayerProfile = {
+    ...profile,
+    gems: profile.gems + gemsEarned,
+    traitTokens: profile.traitTokens + tokensEarned,
+    boosts: {
+      ...profile.boosts,
+      gemMatches: hasGemBoost ? profile.boosts.gemMatches - 1 : 0,
+    },
+    clearedMapIds: nextClearedMaps,
+    bestInfiniteWave:
+      mode === 'infinite'
+        ? Math.max(profile.bestInfiniteWave, wavesCleared)
+        : profile.bestInfiniteWave,
+    bestTowerWave:
+      mode === 'tower'
+        ? Math.max(profile.bestTowerWave, wavesCleared)
+        : profile.bestTowerWave,
+    xp: profile.xp + xpEarned,
+    bpXp: profile.bpXp + xpEarned,
+    winStreak:
+      mode === 'story'
+        ? victory
+          ? profile.winStreak + 1
+          : 0
+        : profile.winStreak,
+    daily: {
+      ...baseDaily,
+      kills: baseDaily.kills + killsInMatch,
+      wavesCleared: baseDaily.wavesCleared + wavesCleared,
+      upgrades: baseDaily.upgrades + upgradesInMatch,
+    },
+  };
+  saveProfile(nextProfile);
+  return { profile: nextProfile, gemsEarned, tokensEarned };
+}
+
+export function claimDailyMission(
+  profile: PlayerProfile,
+  missionId: string
+): PlayerProfile | null {
+  const mission = DAILY_MISSIONS.find((m) => m.id === missionId);
+  if (!mission) return null;
+  if (profile.daily.claimedIds.includes(missionId)) return null;
+  if (profile.daily[mission.field] < mission.target) return null;
+
+  const nextProfile: PlayerProfile = {
+    ...profile,
+    gems: profile.gems + mission.rewardGems,
+    traitTokens: profile.traitTokens + mission.rewardTokens,
+    daily: {
+      ...profile.daily,
+      claimedIds: [...profile.daily.claimedIds, missionId],
+    },
+  };
+  saveProfile(nextProfile);
+  return nextProfile;
+}
+
+export function redeemPromoCode(
+  profile: PlayerProfile,
+  rawCode: string
+): { profile: PlayerProfile; message: string; ok: boolean } {
+  const code = rawCode.trim().toUpperCase();
+  if (!code) {
+    return { profile, message: 'กรุณากรอกโค้ด', ok: false };
+  }
+  const reward = PROMO_CODES[code];
+  if (!reward) {
+    return { profile, message: 'โค้ดไม่ถูกต้อง', ok: false };
+  }
+  if (profile.redeemedCodes.includes(code)) {
+    return { profile, message: 'โค้ดนี้ถูกใช้งานไปแล้ว', ok: false };
+  }
+
+  const nextProfile: PlayerProfile = {
+    ...profile,
+    gems: profile.gems + reward.gems,
+    traitTokens: profile.traitTokens + reward.tokens,
+    redeemedCodes: [...profile.redeemedCodes, code],
+  };
+  saveProfile(nextProfile);
+  return { profile: nextProfile, message: `รับรางวัลสำเร็จ: ${reward.label}`, ok: true };
+}
+
+
+export interface IndexRewardDef {
+  id: string;
+  title: string;
+  kind: 'units' | 'shinies';
+  target: number;
+  rewardGems: number;
+  rewardTokens: number;
+}
+
+export const INDEX_REWARDS: IndexRewardDef[] = [
+  { id: 'idx_u6', title: 'ปลดล็อกตัวละคร 6 ตัว', kind: 'units', target: 6, rewardGems: 120, rewardTokens: 2 },
+  { id: 'idx_u10', title: 'ปลดล็อกตัวละคร 10 ตัว', kind: 'units', target: 10, rewardGems: 220, rewardTokens: 4 },
+  { id: 'idx_u14', title: 'ปลดล็อกตัวละคร 14 ตัว', kind: 'units', target: 14, rewardGems: 350, rewardTokens: 6 },
+  { id: 'idx_u16', title: 'สะสมตัวละครครบทุกตัว (16)', kind: 'units', target: 16, rewardGems: 600, rewardTokens: 10 },
+  { id: 'idx_s3', title: 'ปลดล็อก Shiny 3 ตัว', kind: 'shinies', target: 3, rewardGems: 250, rewardTokens: 4 },
+];
+
+export function claimIndexReward(profile: PlayerProfile, rewardId: string): PlayerProfile | null {
+  const def = INDEX_REWARDS.find((r) => r.id === rewardId);
+  if (!def || profile.claimedIndexRewards.includes(rewardId)) return null;
+  const count = def.kind === 'units' ? profile.unlockedUnitIds.length : profile.shinyUnitIds.length;
+  if (count < def.target) return null;
+
+  const nextProfile: PlayerProfile = {
+    ...profile,
+    gems: profile.gems + def.rewardGems,
+    traitTokens: profile.traitTokens + def.rewardTokens,
+    claimedIndexRewards: [...profile.claimedIndexRewards, rewardId],
+  };
+  saveProfile(nextProfile);
+  return nextProfile;
+}
+
+export function saveTeamPreset(profile: PlayerProfile, name: string): PlayerProfile {
+  const cleanName = name.trim() || `Team ${profile.teamPresets.length + 1}`;
+  const existingIdx = profile.teamPresets.findIndex((t) => t.name === cleanName);
+  const nextPresets = [...profile.teamPresets];
+  const entry = { name: cleanName, loadoutIds: [...profile.loadoutIds] };
+  if (existingIdx >= 0) {
+    nextPresets[existingIdx] = entry;
+  } else {
+    nextPresets.unshift(entry);
+  }
+  const nextProfile: PlayerProfile = {
+    ...profile,
+    teamPresets: nextPresets.slice(0, 4),
+  };
+  saveProfile(nextProfile);
+  return nextProfile;
+}
+
+export function loadTeamPreset(profile: PlayerProfile, idx: number): PlayerProfile {
+  const preset = profile.teamPresets[idx];
+  if (!preset) return profile;
+  const ownedSet = new Set(profile.inventory.map((u) => u.uid));
+  const validIds = preset.loadoutIds.filter((id) => ownedSet.has(id)).slice(0, 6);
+  if (validIds.length === 0) return profile;
+  const nextProfile: PlayerProfile = { ...profile, loadoutIds: validIds };
+  saveProfile(nextProfile);
+  return nextProfile;
+}
+
+export function deleteTeamPreset(profile: PlayerProfile, idx: number): PlayerProfile {
+  const nextProfile: PlayerProfile = {
+    ...profile,
+    teamPresets: profile.teamPresets.filter((_, i) => i !== idx),
+  };
+  saveProfile(nextProfile);
+  return nextProfile;
+}
+
+export interface BoostItemDef {
+  id: keyof ActiveBoosts;
+  name: string;
+  description: string;
+  costGems: number;
+  amount: number;
+  color: string;
+}
+
+export const BOOST_ITEMS: BoostItemDef[] = [
+  {
+    id: 'luckyPulls',
+    name: 'Lucky Potion (10 Pulls)',
+    description: 'เพิ่มโอกาสได้ Mythic & Secret x2 เป็นเวลา 10 ครั้ง',
+    costGems: 120,
+    amount: 10,
+    color: '#ffce60',
+  },
+  {
+    id: 'shinyPulls',
+    name: 'Shiny Charm (10 Pulls)',
+    description: 'เพิ่มโอกาสได้ตัว Shiny เป็น 12% (2x) เป็นเวลา 10 ครั้ง',
+    costGems: 100,
+    amount: 10,
+    color: '#7df9ff',
+  },
+  {
+    id: 'gemMatches',
+    name: 'Gem Boost (3 Matches)',
+    description: 'รับ Gems จากการจบด่านเพิ่มขึ้น +50% เป็นเวลา 3 รอบ',
+    costGems: 90,
+    amount: 3,
+    color: '#58d68d',
+  },
+];
+
+export function buyBoost(profile: PlayerProfile, boostId: keyof ActiveBoosts): PlayerProfile | null {
+  const item = BOOST_ITEMS.find((b) => b.id === boostId);
+  if (!item || profile.gems < item.costGems) return null;
+
+  const nextProfile: PlayerProfile = {
+    ...profile,
+    gems: profile.gems - item.costGems,
+    boosts: {
+      ...profile.boosts,
+      [boostId]: profile.boosts[boostId] + item.amount,
+    },
+  };
+  saveProfile(nextProfile);
+  return nextProfile;
+}
+
+export function recordPvpMatch(
+  profile: PlayerProfile,
+  won: boolean,
+  gemsReward: number,
+  ratingDelta: number
+): PlayerProfile {
+  const nextStreak = won ? profile.winStreak + 1 : 0;
+  const streakMult = 1 + Math.min(0.5, profile.winStreak * 0.05);
+  const finalGems = Math.round(gemsReward * streakMult);
+  const nextProfile: PlayerProfile = {
+    ...profile,
+    gems: profile.gems + finalGems,
+    pvpWins: profile.pvpWins + (won ? 1 : 0),
+    pvpRating: Math.max(500, profile.pvpRating + ratingDelta),
+    winStreak: nextStreak,
+    xp: profile.xp + (won ? 45 : 15),
+    bpXp: profile.bpXp + (won ? 45 : 15),
+  };
+  saveProfile(nextProfile);
+  return nextProfile;
+}
+
+export function claimBattlePassTier(profile: PlayerProfile, tier: number): PlayerProfile | null {
+  const def = BATTLE_PASS_TIERS.find((t) => t.tier === tier);
+  if (!def || profile.claimedBpTiers.includes(tier) || profile.bpXp < def.xpRequired) {
+    return null;
+  }
+  const nextProfile: PlayerProfile = {
+    ...profile,
+    gems: profile.gems + def.rewardGems,
+    traitTokens: profile.traitTokens + def.rewardTokens,
+    claimedBpTiers: [...profile.claimedBpTiers, tier],
+  };
+  saveProfile(nextProfile);
+  return nextProfile;
+}
+
+export function claimAllBattlePassTiers(profile: PlayerProfile): PlayerProfile | null {
+  const claimable = BATTLE_PASS_TIERS.filter(
+    (t) => profile.bpXp >= t.xpRequired && !profile.claimedBpTiers.includes(t.tier)
+  );
+  if (claimable.length === 0) return null;
+
+  let gems = 0;
+  let tokens = 0;
+  const claimed = [...profile.claimedBpTiers];
+  for (const t of claimable) {
+    gems += t.rewardGems;
+    tokens += t.rewardTokens;
+    claimed.push(t.tier);
+  }
+  const nextProfile: PlayerProfile = {
+    ...profile,
+    gems: profile.gems + gems,
+    traitTokens: profile.traitTokens + tokens,
+    claimedBpTiers: claimed,
+  };
+  saveProfile(nextProfile);
+  return nextProfile;
+}
+
+
+export function getClaimableCounts(profile: PlayerProfile) {
+  const bpCount = BATTLE_PASS_TIERS.filter(
+    (t) => profile.bpXp >= t.xpRequired && !profile.claimedBpTiers.includes(t.tier)
+  ).length;
+  const missionCount = DAILY_MISSIONS.filter(
+    (m) => profile.daily[m.field] >= m.target && !profile.daily.claimedIds.includes(m.id)
+  ).length;
+  const achCount = ACHIEVEMENTS.filter(
+    (a) => a.isUnlocked(profile) && !profile.claimedAchievements.includes(a.id)
+  ).length;
+  const missionsTabCount = missionCount + achCount;
+  const indexCount = INDEX_REWARDS.filter((r) => {
+    const count = r.kind === 'units' ? profile.unlockedUnitIds.length : profile.shinyUnitIds.length;
+    return count >= r.target && !profile.claimedIndexRewards.includes(r.id);
+  }).length;
+
+  return {
+    bpCount,
+    missionsTabCount,
+    indexCount,
+    total: bpCount + missionsTabCount + indexCount,
+  };
+}
