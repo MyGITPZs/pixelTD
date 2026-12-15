@@ -100,3 +100,10 @@ create policy "Admins can update all leaderboard entries"
   to authenticated
   using (public.is_admin())
   with check (public.is_admin());
+
+
+-- Readable columns on player_profiles for Gems, Reroll Tokens, and Units (+Traits)
+alter table public.player_profiles
+  add column if not exists gems int not null default 500,
+  add column if not exists trait_tokens int not null default 6,
+  add column if not exists units_summary jsonb not null default '[]'::jsonb;
