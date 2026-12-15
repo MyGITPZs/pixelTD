@@ -9,6 +9,12 @@ import { GameEngine } from './engine/GameEngine';
 import { renderGame } from './engine/Renderer';
 import { AuthAccount, getCurrentUser, logoutAccount } from './store/authStore';
 import {
+  cloudGetSessionUser,
+  cloudSignOut,
+  loadCloudProfile,
+  saveCloudProfile,
+} from './store/cloudStore';
+import {
   buyBoost,
   claimAchievement,
   claimAllBattlePassTiers,
@@ -23,6 +29,7 @@ import {
   instantRerollUnitTrait,
   loadProfile,
   loadTeamPreset,
+  normalizeProfile,
   recordPvpMatch,
   redeemPromoCode,
   rerollUnitTrait,
@@ -72,6 +79,7 @@ export default function App() {
   const rewardGrantedRef = useRef(false);
 
   const [currentUser, setCurrentUser] = useState<AuthAccount | null>(() => getCurrentUser());
+  const [cloudUserId, setCloudUserId] = useState<string | null>(null);
   const [profile, setProfile] = useState<PlayerProfile>(() =>
     loadProfile(getCurrentUser()?.username)
   );
@@ -114,6 +122,34 @@ export default function App() {
   useEffect(() => {
     engineRef.current?.setAvailableInventory(profile.inventory);
   }, [profile.inventory]);
+
+  // Restore Supabase Cloud session on mount
+  useEffect(() => {
+    let active = true;
+    cloudGetSessionUser().then(async (session) => {
+      if (!active || !session) return;
+      setCurrentUser(session.user);
+      setCloudUserId(session.userId);
+      const cloudProf = await loadCloudProfile(session.userId);
+      if (!active) return;
+      if (cloudProf) {
+        const normalized = normalizeProfile(cloudProf);
+        setProfile(normalized);
+      }
+    });
+    return () => {
+      active = false;
+    };
+  }, []);
+
+  // Sync profile changes to Supabase Cloud (debounced)
+  useEffect(() => {
+    if (!cloudUserId || !currentUser) return;
+    const timer = window.setTimeout(() => {
+      void saveCloudProfile(cloudUserId, currentUser.username, profile);
+    }, 500);
+    return () => window.clearTimeout(timer);
+  }, [profile, cloudUserId, currentUser]);
 
   useEffect(() => {
     if (!currentUser) return;
@@ -271,7 +307,12 @@ export default function App() {
   };
 
   const handleLogout = () => {
+    if (cloudUserId && currentUser) {
+      void saveCloudProfile(cloudUserId, currentUser.username, profileRef.current);
+    }
+    void cloudSignOut();
     logoutAccount();
+    setCloudUserId(null);
     setCurrentUser(null);
     setShowLobby(false);
     setShowAdmin(false);
@@ -283,9 +324,21 @@ export default function App() {
   if (!currentUser) {
     return (
       <AuthScreen
-        onSuccess={(user) => {
+        onSuccess={async (user, nextCloudUserId) => {
           setCurrentUser(user);
-          setProfile(loadProfile(user.username));
+          setCloudUserId(nextCloudUserId ?? null);
+          if (nextCloudUserId) {
+            const cloudProf = await loadCloudProfile(nextCloudUserId);
+            if (cloudProf) {
+              setProfile(normalizeProfile(cloudProf));
+            } else {
+              const local = loadProfile(user.username);
+              setProfile(local);
+              void saveCloudProfile(nextCloudUserId, user.username, local);
+            }
+          } else {
+            setProfile(loadProfile(user.username));
+          }
           setHud(INITIAL_HUD);
         }}
       />

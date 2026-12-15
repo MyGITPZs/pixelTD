@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { sfx } from '../audio/sfx';
 import { BATTLE_PASS_TIERS, getPlayerLevel } from '../config/battlepass';
 import { ELEMENT_COLORS, getElementMultiplier } from '../config/elements';
@@ -7,7 +7,7 @@ import { MAPS } from '../config/maps';
 import { getEnemySpriteUrl, getUnitSpriteUrl } from '../config/sprites';
 import { TRAIT_MAP } from '../config/traits';
 import { getUnitStatsAtLevel, RARITY_COLORS, UNIT_CONFIGS, UNIT_MAP } from '../config/units';
-import { getAccounts } from '../store/authStore';
+import { CloudLeaderboardRow, fetchGlobalLeaderboard } from '../store/cloudStore';
 import {
   ACHIEVEMENTS,
   BannerType,
@@ -20,7 +20,6 @@ import {
   getUnitSellGems,
   INDEX_REWARDS,
   InstantRerollResult,
-  loadProfile,
   MAX_STARS,
   PITY_THRESHOLD,
   SUMMON_COST_1,
@@ -126,6 +125,13 @@ export function LobbyModal({
   const [codeInput, setCodeInput] = useState('');
   const [codeFeedback, setCodeFeedback] = useState<{ message: string; ok: boolean } | null>(null);
   const [traitTargetUid, setTraitTargetUid] = useState<string | null>(null);
+  const [globalLeaderboard, setGlobalLeaderboard] = useState<CloudLeaderboardRow[]>([]);
+
+  useEffect(() => {
+    if (tab === 'pvp') {
+      void fetchGlobalLeaderboard().then(setGlobalLeaderboard);
+    }
+  }, [tab]);
 
   const claimCounts = useMemo(() => getClaimableCounts(profile), [profile]);
 
@@ -1118,22 +1124,15 @@ export function LobbyModal({
               }}
             >
               <strong style={{ fontSize: '13px', color: '#ffce60' }}>
-                LEADERBOARDS (LOCAL ACCOUNTS & TOURNAMENT)
+                GLOBAL CLOUD LEADERBOARDS
               </strong>
               <div style={{ display: 'grid', gap: '5px' }}>
-                {getAccounts()
-                  .map((acc) => {
-                    const ap = loadProfile(acc.username);
-                    return {
-                      username: acc.username,
-                      level: getPlayerLevel(ap.xp).level,
-                      inf: ap.bestInfiniteWave,
-                      tower: ap.bestTowerWave,
-                      rating: ap.pvpRating,
-                    };
-                  })
-                  .sort((a, b) => b.inf - a.inf || b.rating - a.rating)
-                  .map((row, idx) => (
+                {globalLeaderboard.length === 0 ? (
+                  <div style={{ fontSize: '11px', color: 'var(--muted)' }}>
+                    ยังไม่มีข้อมูลอันดับออนไลน์ (หรือกำลังโหลด...)
+                  </div>
+                ) : (
+                  globalLeaderboard.map((row, idx) => (
                     <div
                       key={row.username}
                       style={{
@@ -1150,13 +1149,18 @@ export function LobbyModal({
                         <strong style={{ color: idx === 0 ? '#ffce60' : '#7df9ff' }}>
                           #{idx + 1} {row.username}
                         </strong>{' '}
-                        <span style={{ color: 'var(--muted)', fontSize: '11px' }}>(Lv.{row.level})</span>
+                        <span style={{ color: 'var(--muted)', fontSize: '11px' }}>
+                          (Lv.{row.player_level})
+                        </span>
                       </span>
                       <span style={{ color: '#d0cae8', fontSize: '11px' }}>
-                        Inf: <strong>W{row.inf}</strong> • Boss Rush: <strong>W{row.tower}</strong> • PvP: <strong>{row.rating}</strong>
+                        Inf: <strong>W{row.best_infinite_wave}</strong> • Boss Rush:{' '}
+                        <strong>W{row.best_tower_wave}</strong> • PvP:{' '}
+                        <strong>{row.pvp_rating}</strong>
                       </span>
                     </div>
-                  ))}
+                  ))
+                )}
               </div>
             </div>
           </div>

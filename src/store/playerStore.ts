@@ -163,59 +163,62 @@ function profileKey(username?: string): string {
   return `${STORAGE_KEY}_${user}`;
 }
 
+export function normalizeProfile(parsed: Partial<PlayerProfile> | null | undefined): PlayerProfile {
+  if (!parsed || !Array.isArray(parsed.inventory) || parsed.inventory.length === 0) {
+    return createStarterProfile();
+  }
+
+  const inventory: OwnedUnit[] = parsed.inventory.map((u) => ({
+    ...u,
+    stars: u.stars ?? 0,
+    evolved: Boolean(u.evolved),
+  }));
+
+  const today = todayKey();
+  const daily =
+    parsed.daily && parsed.daily.date === today
+      ? parsed.daily
+      : { date: today, kills: 0, wavesCleared: 0, upgrades: 0, claimedIds: [] };
+
+  const unlocked = new Set(parsed.unlockedUnitIds ?? []);
+  const shinies = new Set(parsed.shinyUnitIds ?? []);
+  for (const u of inventory) {
+    unlocked.add(u.configId);
+    if (u.shiny) shinies.add(u.configId);
+  }
+
+  return {
+    gems: parsed.gems ?? 500,
+    traitTokens: parsed.traitTokens ?? 6,
+    pityCount: parsed.pityCount ?? 0,
+    bestInfiniteWave: parsed.bestInfiniteWave ?? 0,
+    bestTowerWave: parsed.bestTowerWave ?? 0,
+    xp: parsed.xp ?? 0,
+    bpXp: parsed.bpXp ?? 0,
+    claimedBpTiers: parsed.claimedBpTiers ?? [],
+    winStreak: parsed.winStreak ?? 0,
+    unlockedUnitIds: Array.from(unlocked),
+    shinyUnitIds: Array.from(shinies),
+    redeemedCodes: parsed.redeemedCodes ?? [],
+    clearedMapIds: parsed.clearedMapIds ?? [],
+    evolvedCount: parsed.evolvedCount ?? 0,
+    claimedAchievements: parsed.claimedAchievements ?? [],
+    claimedIndexRewards: parsed.claimedIndexRewards ?? [],
+    teamPresets: parsed.teamPresets ?? [],
+    boosts: parsed.boosts ?? { luckyPulls: 0, shinyPulls: 0, gemMatches: 0 },
+    pvpWins: parsed.pvpWins ?? 0,
+    pvpRating: parsed.pvpRating ?? 1000,
+    daily,
+    inventory,
+    loadoutIds: parsed.loadoutIds ?? inventory.slice(0, 4).map((u) => u.uid),
+  };
+}
+
 export function loadProfile(username?: string): PlayerProfile {
   try {
     const raw = localStorage.getItem(profileKey(username));
     if (!raw) return createStarterProfile();
-    const parsed = JSON.parse(raw) as Partial<PlayerProfile>;
-    if (!Array.isArray(parsed.inventory) || parsed.inventory.length === 0) {
-      return createStarterProfile();
-    }
-
-    const inventory: OwnedUnit[] = parsed.inventory.map((u) => ({
-      ...u,
-      stars: u.stars ?? 0,
-      evolved: Boolean(u.evolved),
-    }));
-
-    const today = todayKey();
-    const daily =
-      parsed.daily && parsed.daily.date === today
-        ? parsed.daily
-        : { date: today, kills: 0, wavesCleared: 0, upgrades: 0, claimedIds: [] };
-
-    const unlocked = new Set(parsed.unlockedUnitIds ?? []);
-    const shinies = new Set(parsed.shinyUnitIds ?? []);
-    for (const u of inventory) {
-      unlocked.add(u.configId);
-      if (u.shiny) shinies.add(u.configId);
-    }
-
-    return {
-      gems: parsed.gems ?? 500,
-      traitTokens: parsed.traitTokens ?? 6,
-      pityCount: parsed.pityCount ?? 0,
-      bestInfiniteWave: parsed.bestInfiniteWave ?? 0,
-      bestTowerWave: parsed.bestTowerWave ?? 0,
-      xp: parsed.xp ?? 0,
-      bpXp: parsed.bpXp ?? 0,
-      claimedBpTiers: parsed.claimedBpTiers ?? [],
-      winStreak: parsed.winStreak ?? 0,
-      unlockedUnitIds: Array.from(unlocked),
-      shinyUnitIds: Array.from(shinies),
-      redeemedCodes: parsed.redeemedCodes ?? [],
-      clearedMapIds: parsed.clearedMapIds ?? [],
-      evolvedCount: parsed.evolvedCount ?? 0,
-      claimedAchievements: parsed.claimedAchievements ?? [],
-      claimedIndexRewards: parsed.claimedIndexRewards ?? [],
-      teamPresets: parsed.teamPresets ?? [],
-      boosts: parsed.boosts ?? { luckyPulls: 0, shinyPulls: 0, gemMatches: 0 },
-      pvpWins: parsed.pvpWins ?? 0,
-      pvpRating: parsed.pvpRating ?? 1000,
-      daily,
-      inventory,
-      loadoutIds: parsed.loadoutIds ?? inventory.slice(0, 4).map((u) => u.uid),
-    };
+    return normalizeProfile(JSON.parse(raw) as Partial<PlayerProfile>);
   } catch {
     return createStarterProfile();
   }

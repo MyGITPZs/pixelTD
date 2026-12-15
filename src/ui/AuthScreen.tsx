@@ -1,29 +1,38 @@
 import { useState } from 'react';
-import { AuthAccount, loginAccount, registerAccount } from '../store/authStore';
+import { AuthAccount } from '../store/authStore';
+import { cloudSignIn, cloudSignUp } from '../store/cloudStore';
+import { createStarterProfile } from '../store/playerStore';
 
 interface AuthScreenProps {
-  onSuccess: (user: AuthAccount) => void;
+  onSuccess: (user: AuthAccount, cloudUserId?: string) => void;
 }
 
 export function AuthScreen({ onSuccess }: AuthScreenProps) {
   const [mode, setMode] = useState<'login' | 'register'>('login');
   const [username, setUsername] = useState('');
   const [password, setPassword] = useState('');
+  const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
-  const handleSubmit = (e: React.FormEvent) => {
+  const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (loading) return;
     setError(null);
-    const res =
-      mode === 'login'
-        ? loginAccount(username, password)
-        : registerAccount(username, password);
+    setLoading(true);
+    try {
+      const res =
+        mode === 'login'
+          ? await cloudSignIn(username, password)
+          : await cloudSignUp(username, password, createStarterProfile());
 
-    if (!res.ok || !res.user) {
-      setError(res.error ?? 'เกิดข้อผิดพลาด');
-      return;
+      if (!res.ok || !res.user) {
+        setError(res.error ?? 'เกิดข้อผิดพลาด');
+        return;
+      }
+      onSuccess(res.user, 'userId' in res ? res.userId : undefined);
+    } finally {
+      setLoading(false);
     }
-    onSuccess(res.user);
   };
 
   return (
@@ -53,7 +62,7 @@ export function AuthScreen({ onSuccess }: AuthScreenProps) {
             ANIME PIXEL DEFENSE
           </div>
           <div style={{ fontSize: '12px', color: 'var(--muted)', marginTop: '4px' }}>
-            {mode === 'login' ? 'เข้าสู่ระบบเพื่อโหลดเซฟของคุณ' : 'สมัครบัญชีผู้เล่นใหม่'}
+            {mode === 'login' ? 'เข้าสู่ระบบ Cloud (เล่นข้ามเครื่องได้)' : 'สมัครบัญชีใหม่ (รหัสผ่านอย่างน้อย 6 ตัว)'}
           </div>
         </div>
 
@@ -129,6 +138,7 @@ export function AuthScreen({ onSuccess }: AuthScreenProps) {
         <button
           type="submit"
           className="pixel-btn"
+          disabled={loading}
           style={{
             background: '#ffce60',
             color: '#0a0810',
@@ -137,7 +147,11 @@ export function AuthScreen({ onSuccess }: AuthScreenProps) {
             fontSize: '14px',
           }}
         >
-          {mode === 'login' ? 'LOGIN & PLAY' : 'CREATE ACCOUNT'}
+          {loading
+            ? 'กำลังเชื่อมต่อ Cloud...'
+            : mode === 'login'
+              ? 'LOGIN & PLAY'
+              : 'CREATE ACCOUNT'}
         </button>
       </form>
     </div>
