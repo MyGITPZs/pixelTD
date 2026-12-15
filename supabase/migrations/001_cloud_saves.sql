@@ -22,6 +22,16 @@ create policy "Users can insert own profile"
   to authenticated
   with check ((select auth.uid()) = id and role = 'player');
 
+create or replace function public.current_user_role()
+returns text
+language sql
+stable
+security definer
+set search_path = public
+as $$
+  select role from public.player_profiles where id = (select auth.uid());
+$$;
+
 create policy "Users can update own profile"
   on public.player_profiles
   for update
@@ -29,7 +39,7 @@ create policy "Users can update own profile"
   using ((select auth.uid()) = id)
   with check (
     (select auth.uid()) = id
-    and role = (select p.role from public.player_profiles p where p.id = (select auth.uid()))
+    and role = public.current_user_role()
   );
 
 create table if not exists public.leaderboard_entries (
@@ -100,10 +110,3 @@ create policy "Admins can update all leaderboard entries"
   to authenticated
   using (public.is_admin())
   with check (public.is_admin());
-
-
--- Readable columns on player_profiles for Gems, Reroll Tokens, and Units (+Traits)
-alter table public.player_profiles
-  add column if not exists gems int not null default 500,
-  add column if not exists trait_tokens int not null default 6,
-  add column if not exists units_summary jsonb not null default '[]'::jsonb;

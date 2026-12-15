@@ -152,17 +152,6 @@ export async function loadCloudProfile(userId: string): Promise<PlayerProfile | 
   return data.profile_data as PlayerProfile;
 }
 
-function buildUnitsSummary(profile: PlayerProfile) {
-  return profile.inventory.map((u) => ({
-    unit: u.configId,
-    stars: u.stars,
-    shiny: u.shiny,
-    evolved: Boolean(u.evolved),
-    trait: u.trait,
-    trait2: u.trait2 ?? null,
-  }));
-}
-
 export async function saveCloudProfile(
   userId: string,
   username: string,
@@ -170,7 +159,6 @@ export async function saveCloudProfile(
 ): Promise<void> {
   const lvl = getPlayerLevel(profile.xp).level;
   const now = new Date().toISOString();
-  const unitsSummary = buildUnitsSummary(profile);
 
   const { data: existing } = await supabase
     .from('player_profiles')
@@ -183,9 +171,6 @@ export async function saveCloudProfile(
       .from('player_profiles')
       .update({
         username,
-        gems: profile.gems,
-        trait_tokens: profile.traitTokens,
-        units_summary: unitsSummary,
         profile_data: profile,
         updated_at: now,
       })
@@ -196,9 +181,6 @@ export async function saveCloudProfile(
       id: userId,
       username,
       role: 'player',
-      gems: profile.gems,
-      trait_tokens: profile.traitTokens,
-      units_summary: unitsSummary,
       profile_data: profile,
       updated_at: now,
     });
@@ -258,9 +240,6 @@ export async function adminUpdateCloudProfile(
   const { error } = await supabase
     .from('player_profiles')
     .update({
-      gems: nextProfile.gems,
-      trait_tokens: nextProfile.traitTokens,
-      units_summary: buildUnitsSummary(nextProfile),
       profile_data: nextProfile,
       updated_at: now,
     })
