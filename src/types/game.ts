@@ -10,7 +10,7 @@ export type AttackShape = 'single' | 'circle' | 'line' | 'cone';
 
 export type GameMode = 'story' | 'infinite' | 'tower' | 'challenge';
 
-export type SpeedMultiplier = 1 | 2 | 3 | 5 | 10;
+export type SpeedMultiplier = 1 | 2 | 3;
 
 export type TraitRarity = 'Common' | 'Epic' | 'Legendary' | 'Mythic';
 
@@ -98,6 +98,7 @@ export interface UnitConfig {
   role: UnitRole;
   element: ElementType;
   attackShape: AttackShape;
+  exclusive?: boolean;
   maxPlace: number;
   cost: number;
   damage: number;
@@ -127,6 +128,7 @@ export interface OwnedUnit {
   shiny: boolean;
   stars: number; // 0..5 from fusing dupes (+10% per star)
   evolved?: boolean; // Evolution Tier 2 (+35% DMG, +15% Range)
+  locked?: boolean; // Prevent selling or consuming in fuse/transfer
 }
 
 export interface TeamPreset {
@@ -157,6 +159,9 @@ export interface PlayerProfile {
   xp: number;
   bpXp: number;
   claimedBpTiers: number[];
+  premiumBattlePass?: boolean;
+  claimedPremiumBpTiers?: number[];
+  unlockedSpeed3x?: boolean;
   winStreak: number;
   unlockedUnitIds: string[];
   shinyUnitIds: string[];
@@ -171,7 +176,7 @@ export interface PlayerProfile {
   pvpRating: number;
   daily: DailyProgress;
   inventory: OwnedUnit[];
-  loadoutIds: string[]; // max 6 owned unit uids
+  loadoutIds: string[]; // max 4 owned unit uids
 }
 
 export interface EnemyConfig {

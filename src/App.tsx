@@ -1,12 +1,10 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { sfx } from './audio/sfx';
-import { ELEMENT_COLORS } from './config/elements';
-import { MAPS } from './config/maps';
+import { MAPS, MAP_BY_ID } from './config/maps';
 import { getUnitSpriteUrl } from './config/sprites';
-import { TRAIT_MAP } from './config/traits';
-import { getUnitStatsAtLevel, UNIT_MAP } from './config/units';
-import { GameEngine } from './engine/GameEngine';
-import { renderGame } from './engine/Renderer';
+import { UNIT_MAP } from './config/units';
+import { IdleEngine, IdleHudSnapshot, IdleUpgrades, MAX_CRIT_LEVEL, UpgradeBulkMode } from './engine/IdleEngine';
+import { renderIdleGame } from './engine/IdleRenderer';
 import { AuthAccount, getCurrentUser, logoutAccount } from './store/authStore';
 import {
   cloudGetSessionUser,
@@ -15,7 +13,10 @@ import {
   saveCloudProfile,
 } from './store/cloudStore';
 import {
+  buyBattlePassXp,
   buyBoost,
+  buyPremiumBattlePass,
+  buyShopTokens,
   claimAchievement,
   claimAllBattlePassTiers,
   claimBattlePassTier,
@@ -37,46 +38,64 @@ import {
   sellUnits,
   summonGacha,
   toggleEquipUnit,
+  toggleLockUnit,
+  transferShiny,
+  unlockSpeed3x,
 } from './store/playerStore';
-import { HudSnapshot, OwnedUnit, PlayerProfile, Vec2 } from './types/game';
+import { OwnedUnit, PlayerProfile } from './types/game';
 import { AdminModal } from './ui/AdminModal';
 import { AuthScreen } from './ui/AuthScreen';
 import { LobbyModal, LobbyTab } from './ui/LobbyModal';
 import { formatCompactNumber } from './utils/format';
 
-const INITIAL_HUD: HudSnapshot = {
-  gold: 450,
-  baseHp: 100,
-  maxBaseHp: 100,
-  wave: 0,
-  totalWaves: 10,
+type BottomTab = 'upgrade' | 'team' | 'dungeon' | 'summon' | 'lobby';
+
+const INITIAL_HUD: IdleHudSnapshot = {
+  stage: 1,
+  maxUnlockedStage: 1,
   mode: 'story',
+  subWave: 1,
+  subWaveProgress: 0,
   mapId: MAPS[0].id,
-  status: 'idle',
+  gold: 250,
+  squadHp: 500,
+  squadMaxHp: 500,
+  squadAtkPower: 50,
   speedMultiplier: 1,
-  autoWave: false,
-  autoSkip: false,
-  autoSkill: false,
-  autoRetry: false,
-  autoQuickPlace: false,
-  savedLayoutCount: 0,
+  autoSkill: true,
+  autoClaimQuest: true,
+  buffActive: false,
+  buffTimer: 0,
+  adBuffTimer: 0,
   timeStopTimer: 0,
-  overdriveTimer: 0,
-  waveActive: false,
-  enemiesRemaining: 0,
-  selectedUnit: null,
-  totalDamageDealt: 0,
-  matchElapsed: 0,
-  placedCounts: {},
-  unitBreakdown: [],
+  isBossWave: false,
+  bossHpRatio: null,
+  bossName: null,
+  bossElement: null,
+  bossTimer: null,
+  bossFarmMode: false,
+  goldPerMinute: 0,
+  critChancePct: 5.0,
+  critDmgPct: 185,
+  atkSpeedMult: 1,
+  goldBonusPct: 0,
+  teamSupportBuffPct: 0,
+  unlockedSpeed3x: false,
+  upgrades: { atkLevel: 1, hpLevel: 1, spdLevel: 1, critLevel: 1 },
+  skills: [],
+  quest: { questNumber: 1, targetKills: 15, progress: 0, rewardGems: 80 },
+  totalKills: 0,
+  totalDamage: 0,
+  elapsed: 0,
+  stageClearedBannerTimer: 0,
+  squadDefeatedTimer: 0,
+  pendingOfflineReward: null,
+  heroDpsList: [],
 };
 
 export default function App() {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
-  const engineRef = useRef<GameEngine | null>(null);
-  const hoverTileRef = useRef<Vec2 | null>(null);
-  const placingOwnedRef = useRef<OwnedUnit | null>(null);
-  const rewardGrantedRef = useRef(false);
+  const engineRef = useRef<IdleEngine | null>(null);
 
   const [currentUser, setCurrentUser] = useState<AuthAccount | null>(() => getCurrentUser());
   const [cloudUserId, setCloudUserId] = useState<string | null>(null);
@@ -85,16 +104,14 @@ export default function App() {
   );
   const profileRef = useRef(profile);
   profileRef.current = profile;
-  const [hud, setHud] = useState<HudSnapshot>(INITIAL_HUD);
-  const [placingUid, setPlacingUid] = useState<string | null>(null);
+
+  const [hud, setHud] = useState<IdleHudSnapshot>(INITIAL_HUD);
+  const [bottomTab, setBottomTab] = useState<BottomTab>('upgrade');
+  const [upgradeMult, setUpgradeMult] = useState<UpgradeBulkMode>('1');
   const [showLobby, setShowLobby] = useState(false);
   const [lobbyTab, setLobbyTab] = useState<LobbyTab>('gacha');
   const [showAdmin, setShowAdmin] = useState(false);
   const [muted, setMuted] = useState(false);
-  const [lastMatchReward, setLastMatchReward] = useState<{
-    gems: number;
-    tokens: number;
-  } | null>(null);
 
   const equippedUnits = useMemo(() => {
     const order = { Secret: 0, Mythic: 1, Epic: 2, Rare: 3 };
@@ -108,22 +125,9 @@ export default function App() {
       });
   }, [profile]);
 
-  const placingOwned = useMemo(
-    () => equippedUnits.find((u) => u.uid === placingUid) ?? null,
-    [equippedUnits, placingUid]
-  );
-
   const claimCounts = useMemo(() => getClaimableCounts(profile), [profile]);
 
-  useEffect(() => {
-    placingOwnedRef.current = placingOwned;
-  }, [placingOwned]);
-
-  useEffect(() => {
-    engineRef.current?.setAvailableInventory(profile.inventory);
-  }, [profile.inventory]);
-
-  // Restore Supabase Cloud session on mount
+  // Restore Supabase Cloud session
   useEffect(() => {
     let active = true;
     cloudGetSessionUser().then(async (session) => {
@@ -133,8 +137,7 @@ export default function App() {
       const cloudProf = await loadCloudProfile(session.userId);
       if (!active) return;
       if (cloudProf) {
-        const normalized = normalizeProfile(cloudProf);
-        setProfile(normalized);
+        setProfile(normalizeProfile(cloudProf));
       }
     });
     return () => {
@@ -142,7 +145,7 @@ export default function App() {
     };
   }, []);
 
-  // Sync profile changes to Supabase Cloud (debounced)
+  // Sync profile changes to Supabase Cloud
   useEffect(() => {
     if (!cloudUserId || !currentUser) return;
     const timer = window.setTimeout(() => {
@@ -151,13 +154,48 @@ export default function App() {
     return () => window.clearTimeout(timer);
   }, [profile, cloudUserId, currentUser]);
 
+  // Initialize IdleEngine & render loop
   useEffect(() => {
     if (!currentUser) return;
 
-    const engine = new GameEngine((snapshot) => setHud(snapshot));
-    engine.setAvailableInventory(profileRef.current.inventory);
+    const storageKey = `pixel_def_idle_${currentUser.username}`;
+    const engine = new IdleEngine(
+      (snapshot) => setHud(snapshot),
+      (clearedStage, kills) => {
+        setProfile((prev) => {
+          const res = grantMatchRewards(prev, true, clearedStage, 'story', kills, 0, engine.mapId);
+          return res.profile;
+        });
+      },
+      (gemsReward) => {
+        setProfile((prev) => ({ ...prev, gems: prev.gems + gemsReward }));
+      }
+    );
+
+    try {
+      const saved = localStorage.getItem(storageKey);
+      if (saved) {
+        engine.importData(JSON.parse(saved));
+      }
+    } catch {
+      // ignore corrupted save
+    }
+
+    engine.setUnlockedSpeed3x(Boolean(profileRef.current.unlockedSpeed3x));
+    engine.syncTeam(equippedUnits);
     engineRef.current = engine;
     engine.emitHud();
+
+    const saveIdleState = () => {
+      try {
+        localStorage.setItem(storageKey, JSON.stringify(engine.exportData()));
+      } catch {
+        // ignore storage quota errors
+      }
+    };
+
+    const saveInterval = window.setInterval(saveIdleState, 2000);
+    window.addEventListener('beforeunload', saveIdleState);
 
     let animId = 0;
     let lastTime = performance.now();
@@ -165,146 +203,35 @@ export default function App() {
     const loop = (now: number) => {
       const dt = (now - lastTime) / 1000;
       lastTime = now;
-
       engine.update(dt);
 
       const canvas = canvasRef.current;
       const ctx = canvas?.getContext('2d');
       if (ctx) {
-        renderGame(ctx, engine, {
-          tile: hoverTileRef.current,
-          placingUnitId: placingOwnedRef.current?.configId ?? null,
-        });
+        renderIdleGame(ctx, engine);
       }
-
       animId = requestAnimationFrame(loop);
     };
 
     animId = requestAnimationFrame(loop);
-    return () => cancelAnimationFrame(animId);
+    return () => {
+      cancelAnimationFrame(animId);
+      window.clearInterval(saveInterval);
+      window.removeEventListener('beforeunload', saveIdleState);
+      saveIdleState();
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [currentUser]);
 
+  // Sync team when loadout changes
   useEffect(() => {
-    if (
-      (hud.status === 'victory' || hud.status === 'defeat') &&
-      !rewardGrantedRef.current &&
-      engineRef.current
-    ) {
-      rewardGrantedRef.current = true;
-      const engine = engineRef.current;
-      const wavesCleared =
-        hud.status === 'victory' ? hud.wave : Math.max(0, hud.wave - 1);
-      setProfile((prev) => {
-        const res = grantMatchRewards(
-          prev,
-          hud.status === 'victory',
-          wavesCleared,
-          hud.mode,
-          engine.totalKills,
-          engine.totalUpgrades,
-          hud.mapId
-        );
-        setLastMatchReward({ gems: res.gemsEarned, tokens: res.tokensEarned });
-        return res.profile;
-      });
-    }
-  }, [hud.status, hud.wave, hud.mode, hud.mapId]);
+    engineRef.current?.syncTeam(equippedUnits);
+  }, [equippedUnits]);
 
+  // Sync 3x speed unlock
   useEffect(() => {
-    if (!hud.autoRetry || (hud.status !== 'victory' && hud.status !== 'defeat')) return;
-    const timer = window.setTimeout(() => {
-      setPlacingUid(null);
-      rewardGrantedRef.current = false;
-      setLastMatchReward(null);
-      engineRef.current?.reset();
-      if (engineRef.current?.autoQuickPlace) {
-        engineRef.current.applyQuickPlace(profileRef.current.inventory);
-      }
-      engineRef.current?.startNextWave();
-    }, 1800);
-    return () => window.clearTimeout(timer);
-  }, [hud.autoRetry, hud.status]);
-
-  useEffect(() => {
-    const onKeyDown = (e: KeyboardEvent) => {
-      if (showLobby) {
-        if (e.key === 'Escape') setShowLobby(false);
-        return;
-      }
-      if (e.code === 'Escape' || e.key === 'Escape') {
-        setPlacingUid(null);
-        engineRef.current?.clearSelection();
-      } else if (e.code === 'Space' || e.key === ' ') {
-        e.preventDefault();
-        engineRef.current?.startNextWave();
-      } else if (e.code === 'KeyQ') {
-        engineRef.current?.triggerUnitSkill();
-      } else {
-        const digitMatch = /^(?:Digit|Numpad)([1-6])$/.exec(e.code);
-        const slot = digitMatch
-          ? Number(digitMatch[1])
-          : ['1', '2', '3', '4', '5', '6'].includes(e.key)
-            ? Number(e.key)
-            : 0;
-        if (slot >= 1 && slot <= 6) {
-          const unit = equippedUnits[slot - 1];
-          if (unit) {
-            setPlacingUid((prev) => (prev === unit.uid ? null : unit.uid));
-          }
-        }
-      }
-    };
-    window.addEventListener('keydown', onKeyDown);
-    return () => window.removeEventListener('keydown', onKeyDown);
-  }, [equippedUnits, showLobby]);
-
-  const getTileFromPointer = (e: React.MouseEvent<HTMLCanvasElement>): Vec2 | null => {
-    const canvas = canvasRef.current;
-    const engine = engineRef.current;
-    if (!canvas || !engine) return null;
-
-    const rect = canvas.getBoundingClientRect();
-    const scaleX = canvas.width / rect.width;
-    const scaleY = canvas.height / rect.height;
-    const x = (e.clientX - rect.left) * scaleX;
-    const y = (e.clientY - rect.top) * scaleY;
-
-    const col = Math.floor(x / engine.map.tileSize);
-    const row = Math.floor(y / engine.map.tileSize);
-    if (col < 0 || col >= engine.map.cols || row < 0 || row >= engine.map.rows) {
-      return null;
-    }
-    return { x: col, y: row };
-  };
-
-  const handleCanvasClick = (e: React.MouseEvent<HTMLCanvasElement>) => {
-    const engine = engineRef.current;
-    const tile = getTileFromPointer(e);
-    if (!engine || !tile) return;
-
-    if (placingOwned) {
-      const placed = engine.placeUnit(placingOwned, tile.x, tile.y);
-      if (placed && !e.shiftKey) {
-        setPlacingUid(null);
-      }
-      return;
-    }
-
-    engine.selectUnitAt(tile.x, tile.y);
-  };
-
-  const handleCanvasContextMenu = (e: React.MouseEvent<HTMLCanvasElement>) => {
-    e.preventDefault();
-    setPlacingUid(null);
-    engineRef.current?.clearSelection();
-  };
-
-  const handleResetMatch = () => {
-    setPlacingUid(null);
-    rewardGrantedRef.current = false;
-    setLastMatchReward(null);
-    engineRef.current?.reset();
-  };
+    engineRef.current?.setUnlockedSpeed3x(Boolean(profile.unlockedSpeed3x));
+  }, [profile.unlockedSpeed3x]);
 
   const handleLogout = () => {
     if (cloudUserId && currentUser) {
@@ -316,9 +243,6 @@ export default function App() {
     setCurrentUser(null);
     setShowLobby(false);
     setShowAdmin(false);
-    setPlacingUid(null);
-    rewardGrantedRef.current = false;
-    setLastMatchReward(null);
   };
 
   if (!currentUser) {
@@ -345,793 +269,966 @@ export default function App() {
     );
   }
 
-  const selectedCfg = hud.selectedUnit ? UNIT_MAP[hud.selectedUnit.configId] : null;
-  const selectedStats =
-    hud.selectedUnit && selectedCfg
-      ? getUnitStatsAtLevel(
-          selectedCfg,
-          hud.selectedUnit.level,
-          hud.selectedUnit.trait,
-          hud.selectedUnit.shiny,
-          hud.selectedUnit.buffedDamagePct,
-          hud.selectedUnit.stars,
-          hud.selectedUnit.evolved,
-          hud.selectedUnit.trait2
-        )
-      : null;
+  const leadHero = equippedUnits[0];
+  const currentMap = MAP_BY_ID[hud.mapId] ?? MAPS[0];
+  const questReady = hud.quest.progress >= hud.quest.targetKills;
+
+  const upgradeItems: { key: keyof IdleUpgrades; label: string; desc: string; icon: string; color: string }[] = [
+    { key: 'atkLevel', label: 'พลังโจมตี (ATK)', desc: `+22% DMG / Lv`, icon: '⚔️', color: '#ff5d47' },
+    { key: 'hpLevel', label: 'พลังชีวิตทีม (HP)', desc: `+25% Max HP / Lv`, icon: '❤️', color: '#58d68d' },
+    { key: 'spdLevel', label: 'ความเร็วโจมตี (SPD)', desc: `+8% ATK SPD / Lv`, icon: '⚡', color: '#ffce60' },
+    { key: 'critLevel', label: 'โอกาสคริติคอล (CRIT)', desc: `+0.1% Crit Rate / Lv (ตัน 100%)`, icon: '💥', color: '#b470ff' },
+  ];
 
   return (
     <div
       style={{
         height: '100vh',
+        width: '100vw',
+        background: '#090710',
         display: 'flex',
-        flexDirection: 'column',
-        padding: '6px 8px',
-        gap: '6px',
+        alignItems: 'center',
+        justifyContent: 'center',
+        overflow: 'hidden',
       }}
     >
-      {/* Top HUD (2 fixed rows — responsive for desktop & mobile) */}
-      <header
+      {/* Portrait Mobile Game Frame (9:16) */}
+      <div
         className="pixel-box"
         style={{
+          width: 'min(100vw, 440px)',
+          height: 'min(100vh, 860px)',
           display: 'flex',
           flexDirection: 'column',
-          padding: '6px 10px',
-          gap: '5px',
-          flexShrink: 0,
+          overflow: 'hidden',
+          position: 'relative',
+          background: '#12101a',
         }}
       >
-        {/* Row 1: Title, Account, Resources, System Buttons */}
-        <div
+        {/* Top Bar: Avatar, Gems, Gold, Speed, Menu */}
+        <header
           style={{
             display: 'flex',
             alignItems: 'center',
             justifyContent: 'space-between',
-            gap: '8px',
-            minHeight: '26px',
-            overflowX: 'auto',
+            padding: '6px 8px',
+            background: 'rgba(18, 16, 26, 0.95)',
+            borderBottom: '2px solid #0a0810',
+            gap: '6px',
+            zIndex: 2,
           }}
         >
-          <div style={{ display: 'flex', alignItems: 'center', gap: '8px', whiteSpace: 'nowrap', flexShrink: 0 }}>
-            <span style={{ fontWeight: 900, color: 'var(--accent)', fontSize: '13px' }}>
-              ANIME PIXEL DEFENSE
-            </span>
-            <span
+          <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
+            <div
               style={{
-                fontSize: '10px',
-                padding: '2px 5px',
-                background: currentUser.role === 'admin' ? '#ffce60' : '#2d2742',
-                color: currentUser.role === 'admin' ? '#0a0810' : '#7df9ff',
-                fontWeight: 800,
-                border: '1px solid #0a0810',
+                width: '30px',
+                height: '30px',
+                borderRadius: '6px',
+                background: '#2d2742',
+                border: '2px solid #ffce60',
+                display: 'flex',
+                alignItems: 'center',
+                justifyContent: 'center',
+                overflow: 'hidden',
               }}
             >
-              {currentUser.username}
-              {currentUser.role === 'admin' ? ' [ADMIN]' : ''}
-            </span>
-            <div style={{ display: 'flex', gap: '8px', fontSize: '11px', fontWeight: 700 }}>
-              <span style={{ color: '#e8424e' }}>
-                HP:{hud.baseHp}/{hud.maxBaseHp}
+              {leadHero && (
+                <img
+                  src={getUnitSpriteUrl(leadHero.configId, leadHero.shiny, Boolean(leadHero.evolved))}
+                  alt="avatar"
+                  style={{ width: '28px', height: '28px', objectFit: 'contain' }}
+                />
+              )}
+            </div>
+            <div style={{ display: 'flex', gap: '6px', fontSize: '11px', fontWeight: 800 }}>
+              <span
+                style={{
+                  background: '#1f1b2e',
+                  border: '1px solid #3a3452',
+                  padding: '3px 7px',
+                  borderRadius: '10px',
+                  color: '#ff5d8f',
+                }}
+              >
+                💎 {formatCompactNumber(profile.gems)}
               </span>
-              <span style={{ color: '#ffce60' }}>
-                GOLD:{formatCompactNumber(hud.gold)}G
-              </span>
-              <span style={{ color: '#4aa3ff' }}>
-                W:{hud.wave}
-                {hud.totalWaves ? `/${hud.totalWaves}` : '(INF)'}
-              </span>
-              <span style={{ color: '#7df9ff' }}>
-                GEMS:{formatCompactNumber(profile.gems)}
+              <span
+                style={{
+                  background: '#1f1b2e',
+                  border: '1px solid #3a3452',
+                  padding: '3px 7px',
+                  borderRadius: '10px',
+                  color: '#ffce60',
+                }}
+              >
+                🪙 {formatCompactNumber(hud.gold)}
               </span>
             </div>
           </div>
 
-          <div style={{ display: 'flex', alignItems: 'center', gap: '4px', flexShrink: 0, whiteSpace: 'nowrap' }}>
-            {currentUser.role === 'admin' && (
+          <div style={{ display: 'flex', alignItems: 'center', gap: '4px' }}>
+            <button
+              className="pixel-btn"
+              style={{
+                background: hud.speedMultiplier > 1 ? '#9b59b6' : '#3a3452',
+                padding: '4px 8px',
+                fontSize: '11px',
+                borderRadius: '8px',
+              }}
+              onClick={() => engineRef.current?.toggleSpeed()}
+            >
+              ⏩ {hud.speedMultiplier}x
+            </button>
+            {!profile.unlockedSpeed3x && (
               <button
                 className="pixel-btn"
-                style={{ background: '#ffce60', color: '#0a0810', textShadow: 'none', fontSize: '10px', padding: '4px 6px' }}
-                onClick={() => setShowAdmin(true)}
+                title="ปลดล็อกความเร็ว 3x ใน Shop (10,000💎)"
+                style={{
+                  background: '#4b2d69',
+                  borderColor: '#c77dff',
+                  padding: '4px 6px',
+                  fontSize: '10px',
+                  borderRadius: '8px',
+                  color: '#ffce60',
+                }}
+                onClick={() => {
+                  setLobbyTab('shop');
+                  setShowLobby(true);
+                }}
               >
-                ADMIN
+                🔓3x
               </button>
             )}
             <button
               className="pixel-btn"
-              style={{ background: '#468cff', fontSize: '10px', padding: '4px 6px' }}
-              onClick={() => {
-                setLobbyTab('guide');
-                setShowLobby(true);
-              }}
-            >
-              ? GUIDE
-            </button>
-            <button
-              className="pixel-btn"
-              style={{ background: muted ? '#574e75' : '#3a3452', fontSize: '10px', padding: '4px 6px' }}
+              style={{ background: '#3a3452', padding: '4px 7px', fontSize: '11px', borderRadius: '8px' }}
               onClick={() => {
                 sfx.muted = !muted;
                 setMuted(!muted);
               }}
             >
-              {muted ? 'SFX:OFF' : 'SFX:ON'}
+              {muted ? '🔇' : '🔊'}
             </button>
+            {currentUser.role === 'admin' && (
+              <button
+                className="pixel-btn"
+                style={{ background: '#ffce60', color: '#0a0810', textShadow: 'none', padding: '4px 6px', fontSize: '10px', borderRadius: '8px' }}
+                onClick={() => setShowAdmin(true)}
+              >
+                ADM
+              </button>
+            )}
             <button
               className="pixel-btn"
-              style={{ background: '#574e75', fontSize: '10px', padding: '4px 6px' }}
-              onClick={handleResetMatch}
-            >
-              RESET
-            </button>
-            <button
-              className="pixel-btn"
-              style={{ background: '#e8424e', fontSize: '10px', padding: '4px 6px' }}
+              style={{ background: '#e8424e', padding: '4px 6px', fontSize: '10px', borderRadius: '8px' }}
               onClick={handleLogout}
+              title="Logout"
             >
-              LOGOUT
+              ⏻
             </button>
           </div>
-        </div>
+        </header>
 
-        {/* Row 2: Map, Mode, Lobby & Wave Controls */}
-        <div
-          style={{
-            display: 'flex',
-            alignItems: 'center',
-            justifyContent: 'space-between',
-            gap: '6px',
-            minHeight: '28px',
-            overflowX: 'auto',
-          }}
-        >
-          <div style={{ display: 'flex', alignItems: 'center', gap: '5px', flexShrink: 0, whiteSpace: 'nowrap' }}>
-            <select
-              value={hud.mapId}
-              disabled={hud.wave > 0}
-              onChange={(e) => engineRef.current?.setMap(e.target.value)}
+        {/* Battle Arena + Overlay HUD */}
+        <div style={{ flex: 1, position: 'relative', minHeight: 0, overflow: 'hidden', background: '#0d1b2a' }}>
+          <canvas
+            ref={canvasRef}
+            width={420}
+            height={460}
+            style={{ width: '100%', height: '100%', objectFit: 'cover', display: 'block' }}
+          />
+
+          {/* Top Center Stage & Boss Progress Bar */}
+          <div
+            style={{
+              position: 'absolute',
+              top: '8px',
+              left: '50%',
+              transform: 'translateX(-50%)',
+              display: 'flex',
+              flexDirection: 'column',
+              alignItems: 'center',
+              gap: '4px',
+              width: '52%',
+              pointerEvents: 'none',
+            }}
+          >
+            <div style={{ fontSize: '11px', color: '#ffe599', fontWeight: 700, textShadow: '1px 1px 2px #000' }}>
+              {currentMap.name}
+            </div>
+            <div
               style={{
-                background: 'var(--panel-light)',
-                color: '#fff',
-                border: '2px solid #0a0810',
-                padding: '4px 6px',
-                fontFamily: 'inherit',
-                fontWeight: 700,
-                fontSize: '10px',
-                opacity: hud.wave > 0 ? 0.55 : 1,
-                cursor: hud.wave > 0 ? 'not-allowed' : 'pointer',
+                display: 'flex',
+                alignItems: 'center',
+                gap: '6px',
+                pointerEvents: 'auto',
               }}
             >
-              {MAPS.map((m) => (
-                <option key={m.id} value={m.id}>
-                  {m.name} ({m.difficultyMult}x)
-                </option>
-              ))}
-            </select>
+              <button
+                className="pixel-btn"
+                disabled={hud.stage <= 1}
+                onClick={() => engineRef.current?.goToStage(hud.stage - 1)}
+                title="ย้อนกลับไปฟาร์มด่านก่อนหน้า"
+                style={{
+                  padding: '2px 6px',
+                  fontSize: '11px',
+                  borderRadius: '6px',
+                  background: hud.stage > 1 ? '#3a3452' : '#1f1b2e',
+                  opacity: hud.stage > 1 ? 1 : 0.45,
+                }}
+              >
+                ◀
+              </button>
+              <div style={{ fontSize: '18px', fontWeight: 900, color: '#fff', textShadow: '2px 2px 0 #000' }}>
+                Stage {hud.stage}
+              </div>
+              <button
+                className="pixel-btn"
+                disabled={hud.stage >= hud.maxUnlockedStage}
+                onClick={() => engineRef.current?.goToStage(hud.stage + 1)}
+                title="ไปด่านถัดไปที่ปลดล็อกแล้ว"
+                style={{
+                  padding: '2px 6px',
+                  fontSize: '11px',
+                  borderRadius: '6px',
+                  background: hud.stage < hud.maxUnlockedStage ? '#3a3452' : '#1f1b2e',
+                  opacity: hud.stage < hud.maxUnlockedStage ? 1 : 0.45,
+                }}
+              >
+                ▶
+              </button>
+            </div>
+            {/* 5-step progress track with Boss skull */}
+            <div style={{ width: '100%', display: 'flex', alignItems: 'center', gap: '4px' }}>
+              <div
+                style={{
+                  flex: 1,
+                  height: '8px',
+                  background: 'rgba(10, 8, 16, 0.75)',
+                  borderRadius: '6px',
+                  border: '1px solid #ffce60',
+                  overflow: 'hidden',
+                }}
+              >
+                <div
+                  style={{
+                    width: `${Math.min(100, Math.round(hud.subWaveProgress * 100))}%`,
+                    height: '100%',
+                    background: hud.isBossWave ? '#e8424e' : '#ffce60',
+                    transition: 'width 0.15s linear',
+                  }}
+                />
+              </div>
+              <span style={{ fontSize: '15px', filter: hud.isBossWave ? 'drop-shadow(0 0 6px #ff3b8b)' : undefined }}>
+                👹
+              </span>
+            </div>
+            {hud.bossHpRatio !== null && (() => {
+              const elBadge: Record<string, { icon: string; weak: string }> = {
+                Fire: { icon: '🔥', weak: '💧น้ำ' },
+                Water: { icon: '💧', weak: '⚡สายฟ้า' },
+                Wind: { icon: '🍃', weak: '🔥ไฟ' },
+                Thunder: { icon: '⚡', weak: '🍃ลม' },
+                Light: { icon: '✨', weak: '🌑มืด' },
+                Dark: { icon: '🌑', weak: '✨แสง' },
+              };
+              const info = hud.bossElement ? elBadge[hud.bossElement] : null;
+              return (
+                <div style={{ width: '95%', marginTop: '2px' }}>
+                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', fontSize: '10px', color: '#ffce60', fontWeight: 800, textShadow: '1px 1px 0 #000' }}>
+                    <span>{info?.icon ?? '👹'} {hud.bossName}</span>
+                    <span style={{ color: hud.bossTimer !== null && hud.bossTimer <= 8 ? '#ff5d47' : '#7df9ff' }}>
+                      {hud.bossTimer !== null ? `⏱️ ${hud.bossTimer}s` : ''}
+                    </span>
+                  </div>
+                  <div style={{ height: '6px', background: '#1a1025', border: '1px solid #000', borderRadius: '4px', overflow: 'hidden' }}>
+                    <div style={{ width: `${Math.round(hud.bossHpRatio * 100)}%`, height: '100%', background: '#e8424e' }} />
+                  </div>
+                  {info && (
+                    <div style={{ fontSize: '9px', textAlign: 'center', color: '#ffe599', textShadow: '1px 1px 0 #000', marginTop: '1px' }}>
+                      แพ้ทาง: {info.weak}
+                    </div>
+                  )}
+                </div>
+              );
+            })()}
+            {hud.bossFarmMode && (
+              <button
+                className="pixel-btn"
+                onClick={() => engineRef.current?.challengeBoss()}
+                style={{
+                  pointerEvents: 'auto',
+                  marginTop: '3px',
+                  background: '#e8424e',
+                  borderColor: '#ffce60',
+                  padding: '3px 10px',
+                  fontSize: '10px',
+                  borderRadius: '8px',
+                }}
+              >
+                ⚔️ ท้าทายบอสอีกครั้ง
+              </button>
+            )}
+          </div>
+
+          {/* Left Floating Shortcut Icons (Shop, Battle Pass, Guide) */}
+          <div
+            style={{
+              position: 'absolute',
+              top: '14px',
+              left: '8px',
+              display: 'flex',
+              flexDirection: 'column',
+              gap: '6px',
+            }}
+          >
             <button
               className="pixel-btn"
-              disabled={hud.wave > 0}
-              style={{
-                background:
-                  hud.mode === 'challenge'
-                    ? '#b470ff'
-                    : hud.mode === 'tower'
-                      ? '#e8424e'
-                      : hud.mode === 'infinite'
-                        ? '#e67e22'
-                        : '#468cff',
-                fontSize: '10px',
-                minWidth: '108px',
-                padding: '4px 6px',
-              }}
+              style={{ background: '#e8424e', padding: '5px 7px', fontSize: '10px', borderRadius: '8px' }}
               onClick={() => {
-                const nextMode =
-                  hud.mode === 'story'
-                    ? 'infinite'
-                    : hud.mode === 'infinite'
-                      ? 'tower'
-                      : hud.mode === 'tower'
-                        ? 'challenge'
-                        : 'story';
-                engineRef.current?.setMode(nextMode);
-              }}
-            >
-              MODE:{' '}
-              {hud.mode === 'tower'
-                ? 'BOSS RUSH'
-                : hud.mode === 'challenge'
-                  ? 'CHALLENGE'
-                  : hud.mode.toUpperCase()}
-            </button>
-            <button
-              className="pixel-btn"
-              style={{ background: '#9b59b6', fontSize: '10px', padding: '4px 8px', whiteSpace: 'nowrap' }}
-              onClick={() => {
-                setLobbyTab('gacha');
+                setLobbyTab('shop');
                 setShowLobby(true);
               }}
             >
-              LOBBY & GACHA
+              🛒 SHOP
+            </button>
+            <button
+              className="pixel-btn"
+              style={{ background: '#38aa54', padding: '5px 7px', fontSize: '10px', borderRadius: '8px' }}
+              onClick={() => {
+                setLobbyTab('battlepass');
+                setShowLobby(true);
+              }}
+            >
+              🎁 PASS
               {claimCounts.total > 0 && (
-                <span
-                  style={{
-                    marginLeft: '5px',
-                    background: '#e8424e',
-                    color: '#fff',
-                    border: '1px solid #0a0810',
-                    padding: '0 4px',
-                    fontSize: '9px',
-                    fontWeight: 900,
-                  }}
-                >
-                  {claimCounts.total}
-                </span>
+                <span style={{ marginLeft: '3px', color: '#ffce60' }}>({claimCounts.total})</span>
               )}
             </button>
           </div>
 
-          <div style={{ display: 'flex', alignItems: 'center', gap: '4px', flexShrink: 0, whiteSpace: 'nowrap' }}>
+          {/* Right Floating Shortcut Icons */}
+          <div
+            style={{
+              position: 'absolute',
+              top: '14px',
+              right: '8px',
+              display: 'flex',
+              flexDirection: 'column',
+              gap: '6px',
+            }}
+          >
             <button
               className="pixel-btn"
-              style={{ background: '#38aa54', minWidth: '112px', fontSize: '10px', padding: '4px 6px' }}
-              disabled={hud.waveActive || hud.status === 'victory' || hud.status === 'defeat'}
-              onClick={() => engineRef.current?.startNextWave()}
-            >
-              {hud.wave === 0
-                ? 'START WAVE 1'
-                : hud.waveActive
-                  ? `WAVE ${hud.wave} (${hud.enemiesRemaining})`
-                  : `NEXT WAVE ${hud.wave + 1}`}
-            </button>
-            <button
-              className="pixel-btn"
-              style={{
-                minWidth: '38px',
-                fontSize: '10px',
-                padding: '4px 5px',
-                background:
-                  hud.speedMultiplier === 10
-                    ? '#ffce60'
-                    : hud.speedMultiplier === 5
-                      ? '#e8424e'
-                      : hud.speedMultiplier === 3
-                        ? '#9b59b6'
-                        : hud.speedMultiplier === 2
-                          ? '#e67e22'
-                          : '#468cff',
-                color: hud.speedMultiplier === 10 ? '#0a0810' : '#fff',
-                textShadow: hud.speedMultiplier === 10 ? 'none' : undefined,
+              style={{ background: '#468cff', padding: '5px 7px', fontSize: '10px', borderRadius: '8px' }}
+              onClick={() => {
+                setLobbyTab('guide');
+                setShowLobby(true);
               }}
-              onClick={() => engineRef.current?.toggleSpeed()}
             >
-              {hud.speedMultiplier}x
+              ❓ GUIDE
             </button>
             <button
               className="pixel-btn"
-              style={{ background: hud.autoWave ? '#9b59b6' : '#3a3452', fontSize: '10px', padding: '4px 6px' }}
-              onClick={() => engineRef.current?.toggleAutoWave()}
+              style={{ background: '#9b59b6', padding: '5px 7px', fontSize: '10px', borderRadius: '8px' }}
+              onClick={() => {
+                setLobbyTab('achievements');
+                setShowLobby(true);
+              }}
             >
-              AUTO
-            </button>
-            <button
-              className="pixel-btn"
-              style={{ background: hud.autoSkip ? '#e67e22' : '#3a3452', fontSize: '10px', padding: '4px 6px' }}
-              onClick={() => engineRef.current?.toggleAutoSkip()}
-              title="เริ่ม Wave ถัดไปทันทีเมื่อศัตรูเกิดครบ"
-            >
-              SKIP:{hud.autoSkip ? 'ON' : 'OFF'}
-            </button>
-            <button
-              className="pixel-btn"
-              style={{ background: hud.autoRetry ? '#38aa54' : '#3a3452', fontSize: '10px', padding: '4px 6px' }}
-              onClick={() => engineRef.current?.toggleAutoRetry()}
-              title="เล่นใหม่อัตโนมัติเมื่อจบด่าน"
-            >
-              RETRY:{hud.autoRetry ? 'ON' : 'OFF'}
+              🏆 ACHV
             </button>
           </div>
-        </div>
-      </header>
 
-      {/* Main Arena + Inspector */}
-      <div style={{ flex: 1, display: 'flex', gap: '10px', minHeight: 0 }}>
-        <div
-          className="pixel-box"
-          style={{
-            flex: 1,
-            position: 'relative',
-            display: 'flex',
-            alignItems: 'center',
-            justifyContent: 'center',
-            background: '#161320',
-            overflow: 'hidden',
-          }}
-        >
-          <canvas
-            ref={canvasRef}
-            width={800}
-            height={520}
-            onMouseMove={(e) => {
-              hoverTileRef.current = getTileFromPointer(e);
-            }}
-            onMouseLeave={() => {
-              hoverTileRef.current = null;
-            }}
-            onClick={handleCanvasClick}
-            onContextMenu={handleCanvasContextMenu}
+          {/* Top-Right Compact Quest Card (tucked under ACHV so arena stays clear) */}
+          <div
+            onClick={() => engineRef.current?.claimQuest()}
             style={{
-              maxWidth: '100%',
-              maxHeight: '100%',
-              aspectRatio: '800 / 520',
-              imageRendering: 'pixelated',
-              cursor: placingOwned ? 'crosshair' : 'pointer',
+              position: 'absolute',
+              right: '8px',
+              top: '76px',
+              width: '176px',
+              background: questReady ? 'rgba(56, 170, 84, 0.92)' : 'rgba(18, 16, 26, 0.78)',
+              border: `2px solid ${questReady ? '#ffce60' : '#4a3e54'}`,
+              borderRadius: '8px',
+              padding: '4px 7px',
+              textAlign: 'left',
+              color: '#fff',
+              cursor: questReady ? 'pointer' : 'default',
+              fontFamily: 'inherit',
             }}
-          />
+          >
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', fontSize: '9px', gap: '3px' }}>
+              <strong style={{ color: '#ffce60' }}>เควสต์ {hud.quest.questNumber}</strong>
+              <div style={{ display: 'flex', alignItems: 'center', gap: '4px' }}>
+                <button
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    engineRef.current?.toggleAutoClaimQuest();
+                  }}
+                  style={{
+                    background: hud.autoClaimQuest ? '#38aa54' : '#3a3452',
+                    color: '#fff',
+                    border: '1px solid #0a0810',
+                    borderRadius: '4px',
+                    padding: '1px 4px',
+                    fontSize: '8px',
+                    fontWeight: 800,
+                    cursor: 'pointer',
+                    fontFamily: 'inherit',
+                  }}
+                  title="เปิด/ปิด การรับรางวัลเควสต์อัตโนมัติ"
+                >
+                  AUTO:{hud.autoClaimQuest ? 'ON' : 'OFF'}
+                </button>
+                <span style={{ color: '#7df9ff', fontWeight: 800 }}>💎+{hud.quest.rewardGems}</span>
+              </div>
+            </div>
+            <div style={{ fontSize: '10px', marginTop: '2px', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
+              ปราบ {hud.quest.progress}/{hud.quest.targetKills} ตัว
+              {questReady && <strong style={{ color: '#ffce60', marginLeft: '3px' }}>• รับ!</strong>}
+            </div>
+          </div>
 
-          {(hud.status === 'victory' || hud.status === 'defeat') && (
+          {/* Bottom Overlay: Lead Hero Portrait + 4 Active Skill Buttons + AUTO/BUFF */}
+          <div
+            style={{
+              position: 'absolute',
+              left: '8px',
+              right: '8px',
+              bottom: '6px',
+              display: 'flex',
+              alignItems: 'flex-end',
+              justifyContent: 'space-between',
+              gap: '6px',
+            }}
+          >
+            {/* Lead Hero Avatar */}
+            <div
+              style={{
+                width: '52px',
+                height: '52px',
+                borderRadius: '10px',
+                background: 'rgba(20, 16, 32, 0.85)',
+                border: '2px solid #ffce60',
+                display: 'flex',
+                alignItems: 'center',
+                justifyContent: 'center',
+                flexShrink: 0,
+              }}
+            >
+              {leadHero && (
+                <img
+                  src={getUnitSpriteUrl(leadHero.configId, leadHero.shiny, Boolean(leadHero.evolved))}
+                  alt="lead"
+                  style={{ width: '44px', height: '44px', objectFit: 'contain' }}
+                />
+              )}
+            </div>
+
+            {/* 4 Skill Buttons */}
+            <div style={{ display: 'flex', gap: '5px', flex: 1, justifyContent: 'center' }}>
+              {hud.skills.map((skill) => {
+                const ready = skill.cooldown <= 0;
+                return (
+                  <button
+                    key={skill.id}
+                    className="pixel-btn"
+                    title={skill.description}
+                    disabled={!ready}
+                    onClick={() => engineRef.current?.triggerSkill(skill.id)}
+                    style={{
+                      width: '44px',
+                      height: '44px',
+                      padding: 0,
+                      borderRadius: '8px',
+                      background: ready ? skill.color : '#221c35',
+                      borderColor: ready ? '#ffce60' : '#0a0810',
+                      position: 'relative',
+                      display: 'flex',
+                      alignItems: 'center',
+                      justifyContent: 'center',
+                      fontSize: '18px',
+                    }}
+                  >
+                    <span>{skill.icon}</span>
+                    {!ready && (
+                      <span
+                        style={{
+                          position: 'absolute',
+                          inset: 0,
+                          background: 'rgba(0,0,0,0.65)',
+                          borderRadius: '6px',
+                          display: 'flex',
+                          alignItems: 'center',
+                          justifyContent: 'center',
+                          fontSize: '11px',
+                          fontWeight: 900,
+                        }}
+                      >
+                        {Math.ceil(skill.cooldown)}
+                      </span>
+                    )}
+                  </button>
+                );
+              })}
+            </div>
+
+            {/* BUFF + AUTO Toggles */}
+            <div style={{ display: 'flex', gap: '4px', flexShrink: 0 }}>
+              <button
+                className="pixel-btn"
+                disabled={hud.adBuffTimer <= 0 && profile.gems < 25}
+                title="เปิดบัฟ +50% ATK & 2x Gold นาน 2 นาที (25 💎)"
+                style={{
+                  background: hud.adBuffTimer > 0 ? '#ff9f1a' : profile.gems >= 25 ? '#b470ff' : '#3a3452',
+                  color: hud.adBuffTimer > 0 ? '#0a0810' : '#fff',
+                  textShadow: hud.adBuffTimer > 0 ? 'none' : undefined,
+                  borderRadius: '10px',
+                  padding: '4px 7px',
+                  fontSize: '9px',
+                  height: '38px',
+                  lineHeight: 1.1,
+                }}
+                onClick={() => {
+                  if (hud.adBuffTimer > 0) return;
+                  if (profile.gems < 25) return;
+                  setProfile((prev) => ({ ...prev, gems: prev.gems - 25 }));
+                  engineRef.current?.activateGlobalBuff(120);
+                }}
+              >
+                {hud.adBuffTimer > 0 ? `🔥 ${hud.adBuffTimer}s` : 'BUFF\n25💎'}
+              </button>
+              <button
+                className="pixel-btn"
+                style={{
+                  background: hud.autoSkill ? '#ffce60' : '#3a3452',
+                  color: hud.autoSkill ? '#0a0810' : '#fff',
+                  textShadow: hud.autoSkill ? 'none' : undefined,
+                  borderRadius: '10px',
+                  padding: '6px 9px',
+                  fontSize: '10px',
+                  height: '38px',
+                  flexShrink: 0,
+                }}
+                onClick={() => engineRef.current?.toggleAutoSkill()}
+              >
+                AUTO
+              </button>
+            </div>
+          </div>
+
+          {/* Offline AFK Rewards Overlay */}
+          {hud.pendingOfflineReward && (
             <div
               style={{
                 position: 'absolute',
                 inset: 0,
-                background: 'rgba(10, 8, 16, 0.85)',
+                background: 'rgba(10, 8, 18, 0.78)',
                 display: 'flex',
-                flexDirection: 'column',
                 alignItems: 'center',
                 justifyContent: 'center',
-                gap: '12px',
-                padding: '16px',
+                zIndex: 10,
               }}
             >
-              <h2
+              <div
+                className="pixel-box"
                 style={{
-                  margin: 0,
-                  fontSize: '34px',
-                  color: hud.status === 'victory' ? '#ffce60' : '#e8424e',
-                  textShadow: '3px 3px 0 #000',
+                  width: '82%',
+                  background: '#1c172b',
+                  padding: '14px',
+                  borderRadius: '12px',
+                  textAlign: 'center',
+                  display: 'flex',
+                  flexDirection: 'column',
+                  gap: '8px',
                 }}
               >
-                {hud.status === 'victory' ? 'VICTORY!' : 'DEFEAT!'}
-              </h2>
-              <div style={{ fontSize: '13px', color: '#d0cae8' }}>
-                Wave: <strong>{hud.wave}</strong> • Total Damage:{' '}
-                <strong style={{ color: '#ffce60' }}>{formatCompactNumber(hud.totalDamageDealt)}</strong>
-                {lastMatchReward && (
-                  <span style={{ marginLeft: '12px', color: '#7df9ff' }}>
-                    +{formatCompactNumber(lastMatchReward.gems)} Gems
-                    {lastMatchReward.tokens > 0 && ` • +${lastMatchReward.tokens} Trait Token`}
-                  </span>
-                )}
-              </div>
-
-              {hud.unitBreakdown.length > 0 && (
-                <div
-                  className="pixel-box"
-                  style={{
-                    padding: '10px 14px',
-                    minWidth: '280px',
-                    fontSize: '12px',
-                    display: 'grid',
-                    gap: '4px',
-                  }}
-                >
-                  <strong style={{ color: '#ffce60', marginBottom: '2px' }}>MATCH STATS</strong>
-                  {hud.unitBreakdown.slice(0, 5).map((u, idx) => (
-                    <div key={idx} style={{ display: 'flex', justifyContent: 'space-between' }}>
-                      <span>
-                        {u.shiny ? '✦ ' : ''}
-                        {u.name}
-                      </span>
-                      <span style={{ color: '#d0cae8' }}>
-                        {formatCompactNumber(u.damage)} DMG ({u.kills} K)
-                      </span>
-                    </div>
-                  ))}
+                <div style={{ fontSize: '14px', fontWeight: 900, color: '#ffce60' }}>
+                  🌙 ยินดีต้อนรับกลับมา! (AFK {Math.max(1, Math.floor(hud.pendingOfflineReward.elapsedSeconds / 60))} นาที)
                 </div>
-              )}
-
-              <div style={{ display: 'flex', gap: '10px' }}>
+                <div style={{ fontSize: '12px', color: '#d0cae8' }}>
+                  ระหว่างที่ไม่อยู่ ทีมของคุณช่วยฟาร์มให้แล้ว:
+                </div>
+                <div style={{ display: 'flex', justifyContent: 'center', gap: '12px', fontSize: '13px', fontWeight: 800 }}>
+                  <span style={{ color: '#ffce60' }}>🪙 +{formatCompactNumber(hud.pendingOfflineReward.goldEarned)}</span>
+                  <span style={{ color: '#7df9ff' }}>💀 +{formatCompactNumber(hud.pendingOfflineReward.killsEarned)} ตัว</span>
+                </div>
                 <button
                   className="pixel-btn"
-                  style={{ background: '#9b59b6', fontSize: '14px', padding: '10px 16px' }}
-                  onClick={() => setShowLobby(true)}
+                  style={{ background: '#38aa54', padding: '7px', fontSize: '12px', borderRadius: '8px' }}
+                  onClick={() => engineRef.current?.dismissOfflineReward()}
                 >
-                  LOBBY & GACHA
-                </button>
-                <button
-                  className="pixel-btn"
-                  style={{ background: '#38aa54', fontSize: '14px', padding: '10px 18px' }}
-                  onClick={handleResetMatch}
-                >
-                  PLAY AGAIN
+                  รับรางวัล
                 </button>
               </div>
             </div>
           )}
         </div>
 
-        {/* Unit Inspector Sidebar */}
-        <aside
-          className="pixel-box"
-          style={{
-            width: 'clamp(205px, 27vw, 270px)',
-            flexShrink: 0,
-            padding: '10px',
-            display: 'flex',
-            flexDirection: 'column',
-            gap: '7px',
-            overflowY: 'auto',
-          }}
-        >
-          {hud.selectedUnit && selectedCfg && selectedStats ? (
-            <>
-              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '6px' }}>
-                <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
-                  <img
-                    src={getUnitSpriteUrl(hud.selectedUnit.configId, hud.selectedUnit.shiny, hud.selectedUnit.evolved)}
-                    alt={selectedCfg.name}
-                    style={{ width: '36px', height: '36px', objectFit: 'contain', imageRendering: 'pixelated' }}
-                  />
-                  <strong style={{ fontSize: '16px', color: selectedCfg.color }}>
-                    {hud.selectedUnit.shiny ? '✦ ' : ''}
-                    {selectedCfg.name}
-                  </strong>
-                </div>
-                <span
-                  style={{
-                    fontSize: '11px',
-                    padding: '2px 6px',
-                    background: ELEMENT_COLORS[selectedCfg.element],
-                    color: '#0a0810',
-                    fontWeight: 800,
-                  }}
-                >
-                  {selectedCfg.element.toUpperCase()}
-                </span>
-              </div>
-              <div style={{ fontSize: '12px', color: 'var(--muted)' }}>
-                {hud.selectedUnit.evolved && selectedCfg.evolve
-                  ? selectedCfg.evolve.title
-                  : selectedCfg.title}{' '}
-                • LV.{hud.selectedUnit.level}
-                {hud.selectedUnit.stars > 0 && ` • ${'★'.repeat(hud.selectedUnit.stars)}`}
-                {hud.selectedUnit.evolved && (
-                  <span style={{ color: '#c77dff', fontWeight: 800 }}> • EVOLVED</span>
-                )}
-              </div>
-
-              {hud.selectedUnit.evolved && selectedCfg.evolve && (
-                <div style={{ fontSize: '11px', color: '#c77dff', fontWeight: 700 }}>
-                  ⚡ Passive: {selectedCfg.evolve.passiveDesc}
-                </div>
-              )}
-
-              {hud.selectedUnit.trait !== 'none' && (
-                <div
-                  style={{
-                    fontSize: '11px',
-                    color: TRAIT_MAP[hud.selectedUnit.trait].color,
-                    fontWeight: 700,
-                  }}
-                >
-                  Trait: {TRAIT_MAP[hud.selectedUnit.trait].name} (
-                  {TRAIT_MAP[hud.selectedUnit.trait].description})
-                  {hud.selectedUnit.trait2 && hud.selectedUnit.trait2 !== 'none' && (
-                    <div style={{ color: TRAIT_MAP[hud.selectedUnit.trait2].color }}>
-                      ✦ 2nd: {TRAIT_MAP[hud.selectedUnit.trait2].name} (
-                      {TRAIT_MAP[hud.selectedUnit.trait2].description})
-                    </div>
-                  )}
-                </div>
-              )}
-
-              <div
-                style={{
-                  background: 'var(--panel-light)',
-                  padding: '8px',
-                  fontSize: '12px',
-                  display: 'grid',
-                  gap: '4px',
-                }}
-              >
-                {selectedCfg.role === 'Farm' ? (
-                  <div>GOLD / WAVE: +{selectedStats.farmGoldPerWave}G</div>
-                ) : selectedCfg.role === 'Support' ? (
-                  <>
-                    <div>BUFF DMG: +{selectedStats.buffDamagePct}%</div>
-                    <div>RANGE: {selectedStats.range}px</div>
-                  </>
-                ) : (
-                  <>
-                    <div>SHAPE: {selectedCfg.attackShape.toUpperCase()}</div>
-                    <div>
-                      DMG: {formatCompactNumber(selectedStats.damage)}
-                      {hud.selectedUnit.buffedDamagePct > 0 && (
-                        <span style={{ color: '#fff3a1' }}>
-                          {' '}
-                          (+{hud.selectedUnit.buffedDamagePct}%)
-                        </span>
-                      )}
-                    </div>
-                    <div>RANGE: {selectedStats.range}px</div>
-                    <div>CD: {selectedStats.cooldown}s</div>
-                    <div>
-                      TOTAL: {formatCompactNumber(hud.selectedUnit.damageDealt)} DMG ({hud.selectedUnit.kills} K)
-                    </div>
-                  </>
-                )}
-              </div>
-
-              {selectedCfg.role === 'DPS' && (
-                <button
-                  className="pixel-btn"
-                  style={{ background: '#468cff' }}
-                  onClick={() => engineRef.current?.cycleSelectedTargetMode()}
-                >
-                  TARGET: {hud.selectedUnit.targetMode.toUpperCase()}
-                </button>
-              )}
-
-              {selectedCfg.skill && (
-                <button
-                  className="pixel-btn"
-                  title={selectedCfg.skill.description}
-                  disabled={
-                    hud.selectedUnit.skillCooldownTimer > 0 ||
-                    hud.selectedUnit.stunTimer > 0 ||
-                    hud.status === 'victory' ||
-                    hud.status === 'defeat'
-                  }
-                  style={{
-                    background:
-                      hud.selectedUnit.skillCooldownTimer <= 0 ? selectedCfg.color : '#262038',
-                    color: '#fff',
-                    fontSize: '11px',
-                  }}
-                  onClick={() => engineRef.current?.triggerUnitSkill(hud.selectedUnit?.instanceId)}
-                >
-                  [Q] {selectedCfg.skill.name.toUpperCase()}
-                  {hud.selectedUnit.skillCooldownTimer > 0
-                    ? ` (${hud.selectedUnit.skillCooldownTimer.toFixed(1)}s)`
-                    : ' (READY)'}
-                </button>
-              )}
-
-              <button
-                className="pixel-btn"
-                style={{ background: '#ffce60', color: '#0a0810', textShadow: 'none' }}
-                disabled={selectedStats.nextCost === null || hud.gold < selectedStats.nextCost}
-                onClick={() => engineRef.current?.upgradeSelectedUnit()}
-              >
-                {selectedStats.nextCost === null
-                  ? 'MAX LEVEL'
-                  : `UPGRADE (${formatCompactNumber(selectedStats.nextCost)}G)`}
-              </button>
-
-              <button
-                className="pixel-btn"
-                style={{
-                  background: hud.selectedUnit.autoUpgrade ? '#38aa54' : '#3a3452',
-                }}
-                onClick={() => engineRef.current?.toggleSelectedAutoUpgrade()}
-              >
-                AUTO UPGRADE: {hud.selectedUnit.autoUpgrade ? 'ON' : 'OFF'}
-              </button>
-
-              <button
-                className="pixel-btn"
-                style={{ background: '#e8424e', marginTop: 'auto' }}
-                onClick={() => engineRef.current?.sellSelectedUnit()}
-              >
-                SELL (+{formatCompactNumber(Math.floor(hud.selectedUnit.totalSpent * 0.6))}G)
-              </button>
-            </>
-          ) : (
-              <div style={{ fontSize: '12px', color: 'var(--muted)', lineHeight: 1.55 }}>
-                <strong style={{ color: 'var(--text)', display: 'block', marginBottom: '4px' }}>
-                  LIVE DPS METER
-                </strong>
-                <div>
-                  Team DPS:{' '}
-                  <strong style={{ color: '#ffce60' }}>
-                    {formatCompactNumber(hud.totalDamageDealt / Math.max(1, hud.matchElapsed))}
-                  </strong>
-                  /s
-                </div>
-                {hud.unitBreakdown.length > 0 && (
-                  <div
-                    style={{
-                      background: 'var(--panel-light)',
-                      padding: '6px 8px',
-                      marginTop: '6px',
-                      display: 'grid',
-                      gap: '3px',
-                      fontSize: '11px',
-                    }}
-                  >
-                    {hud.unitBreakdown.slice(0, 4).map((u, idx) => (
-                      <div key={idx} style={{ display: 'flex', justifyContent: 'space-between' }}>
-                        <span>
-                          {u.shiny ? '✦ ' : ''}
-                          {u.name}
-                        </span>
-                        <span style={{ color: '#7df9ff' }}>
-                          {formatCompactNumber(u.damage / Math.max(1, hud.matchElapsed))}/s
-                        </span>
-                      </div>
-                    ))}
-                  </div>
-                )}
-
-                <div style={{ display: 'flex', gap: '6px', marginTop: '10px' }}>
-                  <button
-                    className="pixel-btn"
-                    style={{ flex: 1, fontSize: '10px', padding: '5px 6px', background: '#38aa54' }}
-                    onClick={() => engineRef.current?.setAllAutoUpgrade(true)}
-                  >
-                    AUTO UPG ALL
-                  </button>
-                  <button
-                    className="pixel-btn"
-                    style={{ flex: 1, fontSize: '10px', padding: '5px 6px', background: '#e8424e' }}
-                    onClick={() => engineRef.current?.sellAllUnits()}
-                  >
-                    SELL ALL
-                  </button>
-                </div>
-
-                {/* QuickPlace AFK Controls */}
-                <div style={{ display: 'flex', gap: '6px', marginTop: '6px' }}>
-                  <button
-                    className="pixel-btn"
-                    style={{ flex: 1, fontSize: '10px', padding: '5px 6px', background: '#468cff' }}
-                    onClick={() => engineRef.current?.saveCurrentLayout()}
-                    title="บันทึกตำแหน่งยูนิตปัจจุบันในแมพนี้"
-                  >
-                    SAVE POS
-                  </button>
-                  <button
-                    className="pixel-btn"
-                    style={{ flex: 1, fontSize: '10px', padding: '5px 6px', background: '#9b59b6' }}
-                    disabled={hud.savedLayoutCount === 0}
-                    onClick={() => engineRef.current?.applyQuickPlace(profile.inventory)}
-                    title="วางยูนิตตามตำแหน่งที่บันทึกไว้"
-                  >
-                    PLACE ({hud.savedLayoutCount})
-                  </button>
-                </div>
-                <button
-                  className="pixel-btn"
-                  style={{
-                    width: '100%',
-                    marginTop: '6px',
-                    fontSize: '10px',
-                    padding: '5px 6px',
-                    background: hud.autoQuickPlace ? '#38aa54' : '#3a3452',
-                  }}
-                  onClick={() => engineRef.current?.toggleAutoQuickPlace()}
-                  title="วางยูนิตตามตำแหน่งที่เซฟไว้อัตโนมัติเมื่อเงินพอหรือ Retry"
-                >
-                  AUTO QUICKPLACE: {hud.autoQuickPlace ? 'ON' : 'OFF'}
-                </button>
-
-                <div style={{ marginTop: '10px', fontSize: '11px' }}>
-                  โหมด: <strong style={{ color: '#ffce60' }}>{hud.mode === 'tower' ? 'BOSS RUSH' : hud.mode.toUpperCase()}</strong> • Inf: <strong>W{profile.bestInfiniteWave}</strong> • Rush: <strong>W{profile.bestTowerWave}</strong>
-                </div>
-              </div>
-          )}
-        </aside>
-      </div>
-
-      {/* Bottom Unit Loadout + Active Skills Bar */}
-      <footer
-        className="pixel-box"
-        style={{
-          display: 'flex',
-          alignItems: 'center',
-          justifyContent: 'space-between',
-          gap: '8px',
-          padding: '6px 10px',
-          height: '66px',
-          flexShrink: 0,
-          overflow: 'hidden',
-        }}
-      >
-        <div style={{ display: 'flex', alignItems: 'center', gap: '6px', overflowX: 'auto', flex: 1, minWidth: 0 }}>
-          {equippedUnits.map((owned, idx) => {
-            const cfg = UNIT_MAP[owned.configId];
-            if (!cfg) return null;
-            const isSelected = placingUid === owned.uid;
-            const canAfford = hud.gold >= cfg.cost;
-            const trait = TRAIT_MAP[owned.trait];
-            const isSovereign = owned.trait === 'sovereign' || owned.trait2 === 'sovereign';
-            const limit = isSovereign ? 1 : cfg.maxPlace;
-            const placed = hud.placedCounts[owned.configId] ?? 0;
-            const atLimit = placed >= limit;
-            return (
-              <button
-                key={owned.uid}
-                className="pixel-btn"
-                onClick={() => setPlacingUid(isSelected ? null : owned.uid)}
-                style={{
-                  width: '158px',
-                  flexShrink: 0,
-                  padding: '5px 7px',
-                  textAlign: 'left',
-                  background: isSelected ? '#3b3358' : 'var(--panel-light)',
-                  borderColor: isSelected ? '#ffce60' : '#0a0810',
-                  opacity: canAfford && !atLimit ? 1 : 0.6,
-                }}
-              >
-                <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
-                  <img
-                    src={getUnitSpriteUrl(owned.configId, owned.shiny, Boolean(owned.evolved))}
-                    alt={cfg.name}
-                    style={{ width: '30px', height: '30px', objectFit: 'contain', imageRendering: 'pixelated', flexShrink: 0 }}
-                  />
-                  <div style={{ flex: 1 }}>
-                    <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: '13px' }}>
-                      <span style={{ color: cfg.color }}>
-                        [{idx + 1}] {owned.shiny ? '✦ ' : ''}
-                        {owned.evolved ? '⚡' : ''}
-                        {cfg.name}
-                      </span>
-                      <span style={{ color: '#ffce60' }}>{cfg.cost}G</span>
-                    </div>
-                    <div style={{ fontSize: '11px', color: 'var(--muted)', marginTop: '3px' }}>
-                      <span style={{ color: atLimit ? '#e8424e' : 'var(--muted)' }}>
-                        {placed}/{limit}
-                      </span>{' '}
-                      • {cfg.role}
-                      {owned.stars > 0 && ` ★${owned.stars}`}
-                      {owned.trait !== 'none' && (
-                        <span style={{ color: trait.color }}> • {trait.name}</span>
-                      )}
-                    </div>
-                  </div>
-                </div>
-              </button>
-            );
-          })}
-        </div>
-
-        {/* Active Buffs + Auto Skill */}
+        {/* Combat Power Sub-Header (matching อัพเกรด + Sword Power bar) */}
         <div
           style={{
             display: 'flex',
             alignItems: 'center',
-            justifyContent: 'flex-end',
+            justifyContent: 'space-between',
+            padding: '5px 10px',
+            background: '#48286b',
+            borderTop: '2px solid #0a0810',
+            borderBottom: '2px solid #0a0810',
+            fontSize: '12px',
+            fontWeight: 800,
+          }}
+        >
+          <span style={{ color: '#fff' }}>
+            ⚔️ พลังทีม: <strong style={{ color: '#ffce60' }}>{formatCompactNumber(hud.squadAtkPower)}</strong>
+          </span>
+          <span style={{ color: '#7df9ff', fontSize: '10px' }}>
+            DPS: {formatCompactNumber(hud.totalDamage / Math.max(1, hud.elapsed))}/s • 🪙 {formatCompactNumber(hud.goldPerMinute)}/m • ❤️ {hud.squadHp}/{hud.squadMaxHp}
+          </span>
+        </div>
+
+        {/* Middle Bottom Panel Content (Upgrades / Team / Stage Select) */}
+        <div
+          style={{
+            height: '180px',
+            background: '#1c172b',
+            padding: '8px',
+            overflowY: 'auto',
+            display: 'flex',
+            flexDirection: 'column',
             gap: '6px',
+          }}
+        >
+          {bottomTab === 'upgrade' && (
+            <div style={{ display: 'flex', flexDirection: 'column', gap: '6px' }}>
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+                <span style={{ fontSize: '10px', color: 'var(--muted)' }}>จำนวนอัปเกรดต่อครั้ง:</span>
+                <div style={{ display: 'flex', gap: '4px' }}>
+                  {(['1', '10', 'max'] as UpgradeBulkMode[]).map((m) => (
+                    <button
+                      key={m}
+                      className="pixel-btn"
+                      onClick={() => setUpgradeMult(m)}
+                      style={{
+                        padding: '2px 8px',
+                        fontSize: '10px',
+                        borderRadius: '6px',
+                        background: upgradeMult === m ? '#ffce60' : '#2a2240',
+                        color: upgradeMult === m ? '#0a0810' : '#fff',
+                        textShadow: upgradeMult === m ? 'none' : undefined,
+                      }}
+                    >
+                      {m === 'max' ? 'MAX' : `x${m}`}
+                    </button>
+                  ))}
+                </div>
+              </div>
+              <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '6px' }}>
+                {upgradeItems.map((u) => {
+                  const lv = hud.upgrades[u.key];
+                  const isCritMaxed = u.key === 'critLevel' && lv >= MAX_CRIT_LEVEL;
+                  const bulk = engineRef.current?.getBulkUpgradeCost(u.key, upgradeMult) ?? {
+                    count: 1,
+                    totalCost: 25,
+                  };
+                  const canBuy = !isCritMaxed && hud.gold >= bulk.totalCost && bulk.count > 0;
+                  return (
+                    <div
+                      key={u.key}
+                      style={{
+                        background: '#2a2240',
+                        border: '2px solid #0a0810',
+                        borderRadius: '8px',
+                        padding: '5px 8px',
+                        display: 'flex',
+                        flexDirection: 'column',
+                        justifyContent: 'space-between',
+                        gap: '3px',
+                      }}
+                    >
+                      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', fontSize: '11px' }}>
+                        <span style={{ fontWeight: 800, color: u.color }}>
+                          {u.icon} {u.label}
+                        </span>
+                        <span style={{ color: '#d0cae8', fontSize: '10px' }}>
+                          Lv.{lv}{u.key === 'critLevel' ? ` (${hud.critChancePct.toFixed(1)}%)` : ''}
+                        </span>
+                      </div>
+                      <div style={{ fontSize: '10px', color: 'var(--muted)' }}>{u.desc}</div>
+                      <button
+                        className="pixel-btn"
+                        disabled={!canBuy}
+                        onClick={() => engineRef.current?.buyBulkUpgrade(u.key, upgradeMult)}
+                        style={{
+                          background: isCritMaxed ? '#38aa54' : canBuy ? '#ffce60' : '#3a3452',
+                          color: !isCritMaxed && canBuy ? '#0a0810' : '#fff',
+                          textShadow: !isCritMaxed && canBuy ? 'none' : undefined,
+                          padding: '3px 6px',
+                          fontSize: '11px',
+                          borderRadius: '6px',
+                        }}
+                      >
+                        {isCritMaxed ? 'MAX 100%' : `🪙 ${formatCompactNumber(bulk.totalCost)} (+${bulk.count})`}
+                      </button>
+                    </div>
+                  );
+                })}
+              </div>
+            </div>
+          )}
+
+          {bottomTab === 'team' && (
+            <div style={{ display: 'flex', flexDirection: 'column', gap: '6px' }}>
+              {/* Team Status Summary */}
+              <div
+                style={{
+                  background: '#221c35',
+                  border: '1px solid #48286b',
+                  borderRadius: '8px',
+                  padding: '6px 8px',
+                  display: 'grid',
+                  gridTemplateColumns: 'repeat(4, 1fr)',
+                  gap: '4px',
+                  fontSize: '10px',
+                }}
+              >
+                <div>
+                  <div style={{ color: 'var(--muted)', fontSize: '9px' }}>⚔️ พลังทีม</div>
+                  <div style={{ color: '#ffce60', fontWeight: 800 }}>{formatCompactNumber(hud.squadAtkPower)}</div>
+                </div>
+                <div>
+                  <div style={{ color: 'var(--muted)', fontSize: '9px' }}>❤️ Max HP</div>
+                  <div style={{ color: '#58d68d', fontWeight: 800 }}>{formatCompactNumber(hud.squadMaxHp)}</div>
+                </div>
+                <div>
+                  <div style={{ color: 'var(--muted)', fontSize: '9px' }}>⚡ ATK SPD</div>
+                  <div style={{ color: '#7df9ff', fontWeight: 800 }}>x{hud.atkSpeedMult.toFixed(2)}</div>
+                </div>
+                <div>
+                  <div style={{ color: 'var(--muted)', fontSize: '9px' }}>💥 Crit Rate</div>
+                  <div style={{ color: '#b470ff', fontWeight: 800 }}>{hud.critChancePct.toFixed(1)}%</div>
+                </div>
+                <div>
+                  <div style={{ color: 'var(--muted)', fontSize: '9px' }}>💢 Crit DMG</div>
+                  <div style={{ color: '#ff5d47', fontWeight: 800 }}>{hud.critDmgPct}%</div>
+                </div>
+                <div>
+                  <div style={{ color: 'var(--muted)', fontSize: '9px' }}>🪙 Gold+</div>
+                  <div style={{ color: '#ffce60', fontWeight: 800 }}>+{hud.goldBonusPct}%</div>
+                </div>
+                <div style={{ gridColumn: 'span 2' }}>
+                  <div style={{ color: 'var(--muted)', fontSize: '9px' }}>💚 Support Buff</div>
+                  <div style={{ color: '#58d68d', fontWeight: 800 }}>+{hud.teamSupportBuffPct}% Team DMG</div>
+                </div>
+              </div>
+              <div style={{ display: 'grid', gridTemplateColumns: 'repeat(4, 1fr)', gap: '6px' }}>
+                {equippedUnits.map((unit) => {
+                  const cfg = UNIT_MAP[unit.configId];
+                  if (!cfg) return null;
+                  return (
+                    <div
+                      key={unit.uid}
+                      style={{
+                        background: '#2a2240',
+                        border: '2px solid #0a0810',
+                        borderRadius: '8px',
+                        padding: '5px',
+                        display: 'flex',
+                        alignItems: 'center',
+                        gap: '6px',
+                      }}
+                    >
+                      <img
+                        src={getUnitSpriteUrl(unit.configId, unit.shiny, Boolean(unit.evolved))}
+                        alt={cfg.name}
+                        style={{ width: '32px', height: '32px', objectFit: 'contain' }}
+                      />
+                      <div style={{ minWidth: 0 }}>
+                        <div style={{ fontSize: '10px', fontWeight: 800, color: cfg.color, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                          {unit.shiny ? '✦' : ''}
+                          {cfg.name}
+                        </div>
+                        <div style={{ fontSize: '9px', color: 'var(--muted)' }}>
+                          {cfg.role} {unit.evolved ? '• EVO' : ''}
+                        </div>
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+              {/* Hero DPS Meter */}
+              {hud.heroDpsList.length > 0 && (
+                <div style={{ background: '#221c35', border: '1px solid #3a3452', borderRadius: '8px', padding: '6px 8px' }}>
+                  <div style={{ fontSize: '10px', fontWeight: 800, color: '#ffce60', marginBottom: '4px' }}>
+                    📊 ดาเมจสะสมของทีม (DPS Meter)
+                  </div>
+                  <div style={{ display: 'flex', flexDirection: 'column', gap: '3px' }}>
+                    {[...hud.heroDpsList]
+                      .sort((a, b) => b.damage - a.damage)
+                      .map((h, i) => {
+                        const total = Math.max(1, hud.totalDamage);
+                        const pct = Math.min(100, Math.round((h.damage / total) * 100));
+                        return (
+                          <div key={`${h.name}_${i}`} style={{ display: 'flex', alignItems: 'center', gap: '6px', fontSize: '10px' }}>
+                            <span style={{ width: '74px', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', color: '#fff' }}>
+                              {h.shiny ? '✦' : ''}{h.name}
+                            </span>
+                            <div style={{ flex: 1, height: '6px', background: '#12101a', borderRadius: '3px', overflow: 'hidden' }}>
+                              <div style={{ width: `${pct}%`, height: '100%', background: '#7df9ff' }} />
+                            </div>
+                            <span style={{ width: '58px', textAlign: 'right', color: '#7df9ff' }}>
+                              {formatCompactNumber(h.damage)} ({pct}%)
+                            </span>
+                          </div>
+                        );
+                      })}
+                  </div>
+                </div>
+              )}
+              <button
+                className="pixel-btn"
+                style={{ background: '#468cff', borderRadius: '8px', fontSize: '11px', padding: '7px' }}
+                onClick={() => {
+                  setLobbyTab('inventory');
+                  setShowLobby(true);
+                }}
+              >
+                จัดทีม / อัปเกรด / วิวัฒนาการ (เปิดคลังตัวละคร)
+              </button>
+            </div>
+          )}
+
+          {bottomTab === 'dungeon' && (
+            <div style={{ display: 'flex', flexDirection: 'column', gap: '8px' }}>
+              <button
+                className="pixel-btn"
+                onClick={() => engineRef.current?.toggleBossRush()}
+                style={{
+                  background: hud.mode === 'boss_rush' ? '#e8424e' : '#582040',
+                  borderColor: '#ffce60',
+                  borderRadius: '8px',
+                  display: 'flex',
+                  justifyContent: 'space-between',
+                  alignItems: 'center',
+                  padding: '10px 12px',
+                  fontSize: '12px',
+                }}
+              >
+                <span>👹 Boss Rush (ฟาร์มเพชร & ทอง x3)</span>
+                <span style={{ color: '#ffce60' }}>
+                  {hud.mode === 'boss_rush' ? 'กำลังลุยบอส! (กดออก)' : '+15 💎 / บอส'}
+                </span>
+              </button>
+
+              {(() => {
+                const nextBiomeStage = Math.floor((hud.stage - 1) / 10 + 1) * 10 + 1;
+                const nextBiomeMap = MAPS[Math.floor((nextBiomeStage - 1) / 10) % MAPS.length];
+                return (
+                  <div
+                    style={{
+                      background: '#221c35',
+                      border: '2px solid #0a0810',
+                      borderRadius: '8px',
+                      padding: '10px 12px',
+                      display: 'flex',
+                      flexDirection: 'column',
+                      gap: '6px',
+                      fontSize: '11px',
+                    }}
+                  >
+                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+                      <span style={{ color: '#ffce60', fontWeight: 800 }}>🗺️ แมพปัจจุบัน: {currentMap.name}</span>
+                      <span style={{ color: '#7df9ff', fontWeight: 700 }}>ความยาก {currentMap.difficultyMult}x</span>
+                    </div>
+                    <div style={{ color: '#d0cae8', fontSize: '10px' }}>
+                      ระบบจะเปลี่ยนแมพอัตโนมัติทุกๆ 10 Stage • ด่านถัดไปที่ Stage {nextBiomeStage}: <strong style={{ color: '#ffce60' }}>{nextBiomeMap.name}</strong>
+                    </div>
+                    {hud.stage < hud.maxUnlockedStage && (
+                      <button
+                        className="pixel-btn"
+                        onClick={() => engineRef.current?.goToStage(hud.maxUnlockedStage)}
+                        style={{
+                          background: '#38aa54',
+                          borderRadius: '6px',
+                          padding: '6px 8px',
+                          fontSize: '11px',
+                          marginTop: '2px',
+                        }}
+                      >
+                        ⚡ กลับไปด่านสูงสุด (Stage {hud.maxUnlockedStage})
+                      </button>
+                    )}
+                  </div>
+                );
+              })()}
+            </div>
+          )}
+        </div>
+
+        {/* Bottom 5-Tab Navigation Bar (matching screenshot) */}
+        <nav
+          style={{
+            display: 'grid',
+            gridTemplateColumns: 'repeat(5, 1fr)',
+            background: '#8d5b32',
+            borderTop: '3px solid #0a0810',
+            height: '56px',
             flexShrink: 0,
           }}
         >
-          {hud.timeStopTimer > 0 && (
-            <span style={{ fontSize: '10px', color: '#7df9ff', fontWeight: 800, whiteSpace: 'nowrap' }}>
-              ⏱{hud.timeStopTimer}s
-            </span>
-          )}
-          {hud.overdriveTimer > 0 && (
-            <span style={{ fontSize: '10px', color: '#ffce60', fontWeight: 800, whiteSpace: 'nowrap' }}>
-              ⚡{hud.overdriveTimer}s
-            </span>
-          )}
-          <button
-            className="pixel-btn"
-            style={{
-              background: hud.autoSkill ? '#38aa54' : '#3a3452',
-              fontSize: '10px',
-              padding: '7px 10px',
-              whiteSpace: 'nowrap',
-            }}
-            onClick={() => engineRef.current?.toggleAutoSkill()}
-          >
-            AUTO SKILL: {hud.autoSkill ? 'ON' : 'OFF'}
-          </button>
-        </div>
-      </footer>
+          {[
+            { id: 'upgrade' as BottomTab, label: 'อัพเกรด', icon: '⚔️' },
+            { id: 'team' as BottomTab, label: 'ทีม', icon: '👥' },
+            { id: 'dungeon' as BottomTab, label: 'ด่าน', icon: '🗺️' },
+            { id: 'summon' as BottomTab, label: 'อัญเชิญ', icon: '✨' },
+            { id: 'lobby' as BottomTab, label: 'ล็อบบี้', icon: '🏰' },
+          ].map((tab) => {
+            const active = bottomTab === tab.id;
+            return (
+              <button
+                key={tab.id}
+                onClick={() => {
+                  sfx.playPlace();
+                  if (tab.id === 'summon') {
+                    setLobbyTab('gacha');
+                    setShowLobby(true);
+                  } else if (tab.id === 'lobby') {
+                    setLobbyTab('traits');
+                    setShowLobby(true);
+                  } else {
+                    setBottomTab(tab.id);
+                  }
+                }}
+                style={{
+                  background: active ? '#b37642' : 'transparent',
+                  border: 'none',
+                  borderRight: '1px solid rgba(0,0,0,0.3)',
+                  color: '#fff',
+                  fontFamily: 'inherit',
+                  fontWeight: 800,
+                  fontSize: '11px',
+                  display: 'flex',
+                  flexDirection: 'column',
+                  alignItems: 'center',
+                  justifyContent: 'center',
+                  gap: '2px',
+                  cursor: 'pointer',
+                  textShadow: '1px 1px 0 #000',
+                }}
+              >
+                <span style={{ fontSize: '16px' }}>{tab.icon}</span>
+                <span>{tab.label}</span>
+              </button>
+            );
+          })}
+        </nav>
+      </div>
 
       {showLobby && (
         <LobbyModal
           profile={profile}
-          canEditLoadout={hud.wave === 0}
+          canEditLoadout={true}
           initialTab={lobbyTab}
           onClose={() => setShowLobby(false)}
           onSummon={(count, banner, autoSellRarities) => {
@@ -1170,6 +1267,16 @@ export default function App() {
           onToggleEquip={(uid) => {
             setProfile((prev) => toggleEquipUnit(prev, uid));
           }}
+          onToggleLock={(uid) => {
+            setProfile((prev) => toggleLockUnit(prev, uid));
+          }}
+          onTransferShiny={(uid) => {
+            const next = transferShiny(profileRef.current, uid);
+            if (next) {
+              profileRef.current = next;
+              setProfile(next);
+            }
+          }}
           onSellUnits={(uids) => {
             const res = sellUnits(profile, uids);
             if (!res) return null;
@@ -1195,11 +1302,27 @@ export default function App() {
             const next = buyBoost(profile, boostId);
             if (next) setProfile(next);
           }}
+          onUnlockSpeed3x={() => {
+            const next = unlockSpeed3x(profileRef.current);
+            if (next) setProfile(next);
+          }}
+          onBuyPremiumBp={() => {
+            const next = buyPremiumBattlePass(profileRef.current);
+            if (next) setProfile(next);
+          }}
+          onBuyShopTokens={(amount, costGems) => {
+            const next = buyShopTokens(profileRef.current, amount, costGems);
+            if (next) setProfile(next);
+          }}
+          onBuyBpXp={(xpAmount, costGems) => {
+            const next = buyBattlePassXp(profileRef.current, xpAmount, costGems);
+            if (next) setProfile(next);
+          }}
           onRecordPvp={(won, gemsReward, ratingDelta) => {
             setProfile((prev) => recordPvpMatch(prev, won, gemsReward, ratingDelta));
           }}
-          onClaimBpTier={(tier) => {
-            const next = claimBattlePassTier(profileRef.current, tier);
+          onClaimBpTier={(tier, isPremium) => {
+            const next = claimBattlePassTier(profileRef.current, tier, isPremium);
             if (next) setProfile(next);
           }}
           onClaimAllBp={() => {
@@ -1218,9 +1341,24 @@ export default function App() {
         <AdminModal
           currentUsername={currentUser.username}
           onProfileUpdated={(next) => setProfile(next)}
-          onAddMatchGold={(amount) => engineRef.current?.adminAddGold(amount)}
-          onHealBase={() => engineRef.current?.adminHealBase()}
-          onClearWave={() => engineRef.current?.adminClearWave()}
+          onAddMatchGold={(amount) => {
+            if (engineRef.current) {
+              engineRef.current.gold += amount;
+              engineRef.current.emitHud();
+            }
+          }}
+          onHealBase={() => {
+            if (engineRef.current) {
+              engineRef.current.squadHp = engineRef.current.squadMaxHp;
+              engineRef.current.emitHud();
+            }
+          }}
+          onClearWave={() => {
+            if (engineRef.current) {
+              engineRef.current.enemies = [];
+              engineRef.current.emitHud();
+            }
+          }}
           onClose={() => setShowAdmin(false)}
         />
       )}

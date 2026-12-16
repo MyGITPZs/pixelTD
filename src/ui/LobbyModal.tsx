@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from 'react';
 import { sfx } from '../audio/sfx';
-import { BATTLE_PASS_TIERS, getPlayerLevel } from '../config/battlepass';
+import { BATTLE_PASS_TIERS, getPlayerLevel, PREMIUM_BP_COST_GEMS } from '../config/battlepass';
 import { ELEMENT_COLORS, getElementMultiplier } from '../config/elements';
 import { ENEMY_MAP } from '../config/enemies';
 import { MAPS } from '../config/maps';
@@ -22,6 +22,7 @@ import {
   MAX_STARS,
   PITY_THRESHOLD,
   SummonCount,
+  UNLOCK_3X_GEMS,
 } from '../store/playerStore';
 import { ActiveBoosts, ElementType, OwnedUnit, PlayerProfile, Rarity } from '../types/game';
 import { TraitRerollPanel } from './TraitRerollPanel';
@@ -52,6 +53,8 @@ interface LobbyModalProps {
   onFuseDupe: (uid: string) => void;
   onEvolveUnit: (uid: string) => void;
   onToggleEquip: (uid: string) => void;
+  onToggleLock: (uid: string) => void;
+  onTransferShiny: (uid: string) => void;
   onSellUnits: (uids: string[]) => { gemsEarned: number; soldCount: number } | null;
   onClaimMission: (missionId: string) => void;
   onClaimAchievement: (achievementId: string) => void;
@@ -60,8 +63,12 @@ interface LobbyModalProps {
   onLoadPreset: (idx: number) => void;
   onDeletePreset: (idx: number) => void;
   onBuyBoost: (boostId: keyof ActiveBoosts) => void;
+  onUnlockSpeed3x: () => void;
+  onBuyPremiumBp: () => void;
+  onBuyShopTokens: (amount: number, costGems: number) => void;
+  onBuyBpXp: (xpAmount: number, costGems: number) => void;
   onRecordPvp: (won: boolean, gemsReward: number, ratingDelta: number) => void;
-  onClaimBpTier: (tier: number) => void;
+  onClaimBpTier: (tier: number, isPremium?: boolean) => void;
   onClaimAllBp: () => void;
   onRedeemCode: (code: string) => { message: string; ok: boolean };
 }
@@ -71,9 +78,10 @@ export type LobbyTab =
   | 'inventory'
   | 'traits'
   | 'battlepass'
-  | 'boosts'
+  | 'shop'
   | 'pvp'
   | 'missions'
+  | 'achievements'
   | 'index'
   | 'guide';
 
@@ -88,6 +96,8 @@ export function LobbyModal({
   onFuseDupe,
   onEvolveUnit,
   onToggleEquip,
+  onToggleLock,
+  onTransferShiny,
   onSellUnits,
   onClaimMission,
   onClaimAchievement,
@@ -96,12 +106,17 @@ export function LobbyModal({
   onLoadPreset,
   onDeletePreset,
   onBuyBoost,
+  onUnlockSpeed3x,
+  onBuyPremiumBp,
+  onBuyShopTokens,
+  onBuyBpXp,
   onRecordPvp,
   onClaimBpTier,
   onClaimAllBp,
   onRedeemCode,
 }: LobbyModalProps) {
-  const [tab, setTab] = useState<LobbyTab>(initialTab);
+  const normalizeTab = (t: LobbyTab): LobbyTab => (t === 'achievements' ? 'missions' : t);
+  const [tab, setTab] = useState<LobbyTab>(() => normalizeTab(initialTab));
   const [banner, setBanner] = useState<BannerType>('standard');
   const [lastResults, setLastResults] = useState<OwnedUnit[]>([]);
   const [autoSellRare, setAutoSellRare] = useState(false);
@@ -124,6 +139,10 @@ export function LobbyModal({
   const [codeFeedback, setCodeFeedback] = useState<{ message: string; ok: boolean } | null>(null);
   const [traitTargetUid, setTraitTargetUid] = useState<string | null>(null);
   const [globalLeaderboard, setGlobalLeaderboard] = useState<CloudLeaderboardRow[]>([]);
+
+  useEffect(() => {
+    setTab(normalizeTab(initialTab));
+  }, [initialTab]);
 
   useEffect(() => {
     if (tab === 'pvp') {
@@ -155,12 +174,13 @@ export function LobbyModal({
   const selectedSellGems = useMemo(() => {
     const selSet = new Set(selectedUids);
     return profile.inventory
-      .filter((u) => selSet.has(u.uid) && !profile.loadoutIds.includes(u.uid))
+      .filter((u) => selSet.has(u.uid) && !profile.loadoutIds.includes(u.uid) && !u.locked)
       .reduce((sum, u) => sum + getUnitSellGems(u), 0);
   }, [profile.inventory, profile.loadoutIds, selectedUids]);
 
   const toggleSelectUid = (uid: string) => {
-    if (profile.loadoutIds.includes(uid)) return;
+    const targetUnit = profile.inventory.find((u) => u.uid === uid);
+    if (profile.loadoutIds.includes(uid) || targetUnit?.locked) return;
     setSellFeedback(null);
     setSelectedUids((prev) =>
       prev.includes(uid) ? prev.filter((id) => id !== uid) : [...prev, uid]
@@ -170,7 +190,12 @@ export function LobbyModal({
   const selectByRarity = (rarity: Rarity) => {
     setSellFeedback(null);
     const matching = profile.inventory
-      .filter((u) => !profile.loadoutIds.includes(u.uid) && UNIT_MAP[u.configId]?.rarity === rarity)
+      .filter(
+        (u) =>
+          !profile.loadoutIds.includes(u.uid) &&
+          !u.locked &&
+          UNIT_MAP[u.configId]?.rarity === rarity
+      )
       .map((u) => u.uid);
     setSelectedUids((prev) => Array.from(new Set([...prev, ...matching])));
   };
@@ -219,7 +244,7 @@ export function LobbyModal({
       <div
         className="pixel-box"
         style={{
-          width: 'min(980px, 100%)',
+          width: 'min(1080px, 100%)',
           height: 'min(660px, 92vh)',
           display: 'flex',
           flexDirection: 'column',
@@ -274,10 +299,10 @@ export function LobbyModal({
             </button>
             <button
               className="pixel-btn"
-              style={{ background: tab === 'boosts' ? '#ffce60' : '#3a3452', color: tab === 'boosts' ? '#0a0810' : '#fff', textShadow: tab === 'boosts' ? 'none' : undefined }}
-              onClick={() => setTab('boosts')}
+              style={{ background: tab === 'shop' ? '#ffce60' : '#3a3452', color: tab === 'shop' ? '#0a0810' : '#fff', textShadow: tab === 'shop' ? 'none' : undefined }}
+              onClick={() => setTab('shop')}
             >
-              BOOSTS
+              🛒 SHOP
             </button>
             <button
               className="pixel-btn"
@@ -493,7 +518,7 @@ export function LobbyModal({
                 <div
                   style={{
                     display: 'grid',
-                    gridTemplateColumns: 'repeat(auto-fill, minmax(150px, 1fr))',
+                    gridTemplateColumns: 'repeat(auto-fill, minmax(225px, 1fr))',
                     gap: '8px',
                   }}
                 >
@@ -547,7 +572,7 @@ export function LobbyModal({
           <div style={{ display: 'flex', flexDirection: 'column', gap: '10px', overflowY: 'auto' }}>
             <div style={{ fontSize: '12px', color: 'var(--muted)', display: 'flex', justifyContent: 'space-between', flexWrap: 'wrap', gap: '8px', alignItems: 'center' }}>
               <div>
-                ทีมที่เลือก: <strong style={{ color: '#ffce60' }}>{profile.loadoutIds.length} / 6</strong>
+                ทีมที่เลือก: <strong style={{ color: '#ffce60' }}>{profile.loadoutIds.length} / 4</strong>
                 {' • '}ตัวที่ใส่ทีมจะอยู่บนสุด & เรียงตามระดับ (Secret → Mythic → Epic → Rare)
                 {!canEditLoadout && (
                   <span style={{ color: '#e8424e', marginLeft: '10px' }}>
@@ -690,7 +715,7 @@ export function LobbyModal({
             <div
               style={{
                 display: 'grid',
-                gridTemplateColumns: 'repeat(auto-fill, minmax(255px, 1fr))',
+                gridTemplateColumns: 'repeat(auto-fill, minmax(225px, 1fr))',
                 gap: '8px',
               }}
             >
@@ -699,7 +724,7 @@ export function LobbyModal({
                 if (!cfg) return null;
                 const trait = TRAIT_MAP[unit.trait];
                 const equipped = profile.loadoutIds.includes(unit.uid);
-                const isSelectedForSale = !equipped && selectedUids.includes(unit.uid);
+                const isSelectedForSale = !equipped && !unit.locked && selectedUids.includes(unit.uid);
                 const sellValue = getUnitSellGems(unit);
                 const hasUnequippedDupe =
                   unit.stars < MAX_STARS &&
@@ -707,6 +732,17 @@ export function LobbyModal({
                     (other) =>
                       other.uid !== unit.uid &&
                       other.configId === unit.configId &&
+                      !other.locked &&
+                      !profile.loadoutIds.includes(other.uid)
+                  );
+                const hasShinyDonor =
+                  !unit.shiny &&
+                  profile.inventory.some(
+                    (other) =>
+                      other.uid !== unit.uid &&
+                      other.configId === unit.configId &&
+                      other.shiny &&
+                      !other.locked &&
                       !profile.loadoutIds.includes(other.uid)
                   );
 
@@ -748,11 +784,30 @@ export function LobbyModal({
                           )}
                         </strong>
                       </div>
-                      <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
+                      <div style={{ display: 'flex', alignItems: 'center', gap: '5px' }}>
                         <span style={{ color: RARITY_COLORS[cfg.rarity], fontWeight: 800 }}>
                           {cfg.rarity}
                         </span>
-                        {!equipped && (
+                        <button
+                          className="pixel-btn"
+                          onClick={() => {
+                            if (!unit.locked) {
+                              setSelectedUids((prev) => prev.filter((id) => id !== unit.uid));
+                            }
+                            onToggleLock(unit.uid);
+                          }}
+                          style={{
+                            padding: '2px 5px',
+                            fontSize: '10px',
+                            background: unit.locked ? '#ffce60' : '#262038',
+                            color: unit.locked ? '#0a0810' : '#fff',
+                            textShadow: unit.locked ? 'none' : undefined,
+                          }}
+                          title={unit.locked ? 'ปลดล็อกตัวละคร' : 'ล็อกตัวละคร (ห้ามขาย/ห้ามย่อย)'}
+                        >
+                          {unit.locked ? '🔒' : '🔓'}
+                        </button>
+                        {!equipped && !unit.locked && (
                           <button
                             className="pixel-btn"
                             onClick={() => toggleSelectUid(unit.uid)}
@@ -801,7 +856,7 @@ export function LobbyModal({
                       </div>
                     )}
 
-                    <div style={{ display: 'flex', gap: '6px', marginTop: '4px' }}>
+                    <div style={{ display: 'flex', flexWrap: 'wrap', gap: '5px', marginTop: '4px' }}>
                       <button
                         className="pixel-btn"
                         style={{
@@ -810,7 +865,7 @@ export function LobbyModal({
                           fontSize: '11px',
                           background: equipped ? '#38aa54' : '#574e75',
                         }}
-                        disabled={!canEditLoadout || (!equipped && profile.loadoutIds.length >= 6)}
+                        disabled={!canEditLoadout || (!equipped && profile.loadoutIds.length >= 4)}
                         onClick={() => {
                           setSelectedUids((prev) => prev.filter((id) => id !== unit.uid));
                           onToggleEquip(unit.uid);
@@ -848,6 +903,27 @@ export function LobbyModal({
                       >
                         FUSE +★
                       </button>
+
+                      {hasShinyDonor && (
+                        <button
+                          className="pixel-btn"
+                          style={{
+                            flex: 1,
+                            padding: '4px 6px',
+                            fontSize: '11px',
+                            background: '#7df9ff',
+                            color: '#0a0810',
+                            textShadow: 'none',
+                          }}
+                          onClick={() => {
+                            sfx.playUpgrade();
+                            onTransferShiny(unit.uid);
+                          }}
+                          title="ย้ายสถานะ Shiny จากตัวซ้ำที่ไม่ได้ล็อกมาใส่ตัวนี้"
+                        >
+                          ✦ SHINY
+                        </button>
+                      )}
 
                       {unit.stars >= MAX_STARS && (
                         <button
@@ -889,89 +965,334 @@ export function LobbyModal({
           <div style={{ display: 'flex', flexDirection: 'column', gap: '12px', overflowY: 'auto' }}>
             {(() => {
               const lvl = getPlayerLevel(profile.xp);
+              const hasPremium = Boolean(profile.premiumBattlePass);
+              const claimedPrem = profile.claimedPremiumBpTiers ?? [];
               return (
-                <div
-                  style={{
-                    background: 'linear-gradient(135deg, #1b3629 0%, #191628 100%)',
-                    border: '2px solid #58d68d',
-                    padding: '12px 14px',
-                    display: 'flex',
-                    justifyContent: 'space-between',
-                    alignItems: 'center',
-                    flexWrap: 'wrap',
-                    gap: '10px',
-                  }}
-                >
-                  <div>
-                    <div style={{ fontSize: '16px', fontWeight: 900, color: '#58d68d' }}>
-                      PLAYER LEVEL {lvl.level} • BATTLE PASS
-                    </div>
-                    <div style={{ fontSize: '12px', color: '#d0cae8', marginTop: '3px' }}>
-                      Level XP: {lvl.currentXp}/{lvl.nextXp} • Total BP XP: <strong style={{ color: '#ffce60' }}>{profile.bpXp}</strong>
-                    </div>
-                  </div>
-                  <button
-                    className="pixel-btn"
-                    style={{ background: '#ffce60', color: '#0a0810', textShadow: 'none' }}
-                    onClick={onClaimAllBp}
-                  >
-                    CLAIM ALL READY
-                  </button>
-                </div>
-              );
-            })()}
-
-            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(240px, 1fr))', gap: '8px' }}>
-              {BATTLE_PASS_TIERS.map((bp) => {
-                const unlocked = profile.bpXp >= bp.xpRequired;
-                const claimed = profile.claimedBpTiers.includes(bp.tier);
-                const ready = unlocked && !claimed;
-                return (
+                <>
                   <div
-                    key={bp.tier}
                     style={{
-                      background: 'var(--panel-light)',
-                      border: `2px solid ${ready ? '#58d68d' : bp.tier % 5 === 0 ? '#ffce60' : '#0a0810'}`,
-                      padding: '10px',
+                      background: hasPremium
+                        ? 'linear-gradient(135deg, #3c2610 0%, #191628 100%)'
+                        : 'linear-gradient(135deg, #1b3629 0%, #191628 100%)',
+                      border: `2px solid ${hasPremium ? '#ffce60' : '#58d68d'}`,
+                      padding: '12px 14px',
                       display: 'flex',
                       justifyContent: 'space-between',
                       alignItems: 'center',
-                      gap: '8px',
-                      fontSize: '11px',
+                      flexWrap: 'wrap',
+                      gap: '10px',
                     }}
                   >
                     <div>
-                      <div style={{ fontWeight: 800, color: bp.tier % 5 === 0 ? '#ffce60' : '#fff' }}>
-                        {bp.label}
+                      <div style={{ fontSize: '16px', fontWeight: 900, color: hasPremium ? '#ffce60' : '#58d68d' }}>
+                        PLAYER LEVEL {lvl.level} • BATTLE PASS (100 TIERS) {hasPremium ? '👑 PREMIUM' : ''}
                       </div>
-                      <div style={{ color: 'var(--muted)' }}>
-                        XP: {Math.min(profile.bpXp, bp.xpRequired)}/{bp.xpRequired} • +{bp.rewardGems}💎 +{bp.rewardTokens}T
+                      <div style={{ fontSize: '12px', color: '#d0cae8', marginTop: '3px' }}>
+                        Level XP: {lvl.currentXp}/{lvl.nextXp} • Total BP XP: <strong style={{ color: '#ffce60' }}>{profile.bpXp}</strong>
                       </div>
                     </div>
-                    <button
-                      className="pixel-btn"
-                      style={{
-                        padding: '4px 9px',
-                        fontSize: '10px',
-                        background: claimed ? '#3a3452' : ready ? '#38aa54' : '#574e75',
-                      }}
-                      disabled={!ready}
-                      onClick={() => onClaimBpTier(bp.tier)}
-                    >
-                      {claimed ? 'CLAIMED' : ready ? 'CLAIM' : 'LOCKED'}
-                    </button>
+                    <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap' }}>
+                      {!hasPremium ? (
+                        <button
+                          className="pixel-btn"
+                          style={{ background: '#c77dff', color: '#0a0810', textShadow: 'none' }}
+                          disabled={profile.gems < PREMIUM_BP_COST_GEMS}
+                          onClick={onBuyPremiumBp}
+                        >
+                          👑 ปลดล็อก PREMIUM (250K 💎)
+                        </button>
+                      ) : (
+                        <span style={{ background: '#ffce60', color: '#0a0810', padding: '5px 10px', fontSize: '11px', fontWeight: 900, border: '2px solid #0a0810' }}>
+                          👑 PREMIUM PASS ACTIVE
+                        </span>
+                      )}
+                      <button
+                        className="pixel-btn"
+                        style={{ background: '#ffce60', color: '#0a0810', textShadow: 'none' }}
+                        onClick={onClaimAllBp}
+                      >
+                        CLAIM ALL READY
+                      </button>
+                    </div>
                   </div>
-                );
-              })}
-            </div>
+
+                  {/* Exclusive Unit Previews at Lv.50 & Lv.100 */}
+                  <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(260px, 1fr))', gap: '8px' }}>
+                    {[50, 100].map((exTier) => {
+                      const unitId = exTier === 50 ? 'bp_valkyrie' : 'bp_chronos';
+                      const cfg = UNIT_MAP[unitId];
+                      if (!cfg) return null;
+                      return (
+                        <div
+                          key={exTier}
+                          style={{
+                            background: 'linear-gradient(135deg, #2b1d42 0%, #161320 100%)',
+                            border: `2px solid ${exTier === 100 ? '#ff3b8b' : '#ffce60'}`,
+                            padding: '10px',
+                            display: 'flex',
+                            alignItems: 'center',
+                            gap: '10px',
+                          }}
+                        >
+                          <img
+                            src={getUnitSpriteUrl(unitId, hasPremium, false)}
+                            alt={cfg.name}
+                            style={{ width: '42px', height: '42px', objectFit: 'contain', imageRendering: 'pixelated' }}
+                          />
+                          <div style={{ fontSize: '11px' }}>
+                            <div style={{ fontWeight: 900, color: exTier === 100 ? '#ff3b8b' : '#ffce60' }}>
+                              LV.{exTier} EXCLUSIVE: {cfg.name}
+                            </div>
+                            <div style={{ color: '#d0cae8', marginTop: '2px' }}>
+                              Free: ร่างปกติ • <span style={{ color: '#7df9ff', fontWeight: 800 }}>Premium (250K💎): ✦ SHINY (+15%)</span>
+                            </div>
+                          </div>
+                        </div>
+                      );
+                    })}
+                  </div>
+
+                  <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(225px, 1fr))', gap: '8px' }}>
+                    {BATTLE_PASS_TIERS.map((bp) => {
+                      const bpXp = profile.bpXp ?? 0;
+                      const claimedFreeList = profile.claimedBpTiers ?? [];
+                      const unlocked = bpXp >= bp.xpRequired;
+                      const claimedFree = claimedFreeList.includes(bp.tier);
+                      const readyFree = unlocked && !claimedFree;
+                      const isPremClaimed = claimedPrem.includes(bp.tier);
+                      const readyPrem = hasPremium && unlocked && !isPremClaimed;
+                      const isExclusive = Boolean(bp.exclusiveUnitId);
+                      return (
+                        <div
+                          key={bp.tier}
+                          style={{
+                            background: isExclusive ? '#291c3d' : 'var(--panel-light)',
+                            border: `2px solid ${readyFree || readyPrem ? '#58d68d' : isExclusive ? '#ff3b8b' : bp.tier % 10 === 0 ? '#ffce60' : '#0a0810'}`,
+                            padding: '10px',
+                            display: 'flex',
+                            flexDirection: 'column',
+                            gap: '6px',
+                            fontSize: '11px',
+                          }}
+                        >
+                          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+                            <div style={{ fontWeight: 800, color: isExclusive ? '#ff3b8b' : bp.tier % 10 === 0 ? '#ffce60' : '#fff' }}>
+                              {bp.label}
+                            </div>
+                            <span style={{ color: 'var(--muted)', fontSize: '10px' }}>
+                              {Math.min(bpXp, bp.xpRequired).toLocaleString()}/{bp.xpRequired.toLocaleString()} XP
+                            </span>
+                          </div>
+
+                          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '6px' }}>
+                            <span style={{ color: '#d0cae8' }}>
+                              FREE: +{bp.rewardGems}💎 +{bp.rewardTokens}T {isExclusive ? '🎁 Unit' : ''}
+                            </span>
+                            <button
+                              className="pixel-btn"
+                              style={{
+                                padding: '3px 8px',
+                                fontSize: '10px',
+                                background: claimedFree ? '#3a3452' : readyFree ? '#38aa54' : '#574e75',
+                              }}
+                              disabled={!readyFree}
+                              onClick={() => onClaimBpTier(bp.tier, false)}
+                            >
+                              {claimedFree ? 'CLAIMED' : readyFree ? 'CLAIM' : 'LOCKED'}
+                            </button>
+                          </div>
+
+                          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '6px', borderTop: '1px solid #2b2440', paddingTop: '4px' }}>
+                            <span style={{ color: '#ffce60' }}>
+                              👑 PREM: +{bp.premiumGems}💎 +{bp.premiumTokens}T {isExclusive ? '✦ Shiny' : ''}
+                            </span>
+                            <button
+                              className="pixel-btn"
+                              style={{
+                                padding: '3px 8px',
+                                fontSize: '10px',
+                                background: isPremClaimed ? '#3a3452' : readyPrem ? '#ffce60' : '#43335c',
+                                color: readyPrem ? '#0a0810' : '#fff',
+                                textShadow: readyPrem ? 'none' : undefined,
+                              }}
+                              disabled={!readyPrem}
+                              onClick={() => onClaimBpTier(bp.tier, true)}
+                            >
+                              {!hasPremium ? 'NO PASS' : isPremClaimed ? 'CLAIMED' : readyPrem ? 'CLAIM 👑' : 'LOCKED'}
+                            </button>
+                          </div>
+                        </div>
+                      );
+                    })}
+                  </div>
+                </>
+              );
+            })()}
           </div>
         )}
 
-        {tab === 'boosts' && (
+        {tab === 'shop' && (
           <div style={{ display: 'flex', flexDirection: 'column', gap: '12px', overflowY: 'auto' }}>
             <div style={{ fontSize: '12px', color: 'var(--muted)' }}>
-              ซื้อยา Boost เพื่อเพิ่มโอกาสสุ่มหรือเพิ่มโบนัส Gems ชั่วคราว (สะสมจำนวนรอบได้)
+              ร้านค้าเพชร (Gem Shop): ปลดล็อกฟีเจอร์ถาวร, Battle Pass, Trait Tokens และยา Boost
             </div>
+
+            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(225px, 1fr))', gap: '8px' }}>
+              {/* 3x Speed Unlock */}
+              <div
+                style={{
+                  background: 'var(--panel-light)',
+                  border: `2px solid ${profile.unlockedSpeed3x ? '#58d68d' : '#c77dff'}`,
+                  padding: '12px',
+                  display: 'flex',
+                  justifyContent: 'space-between',
+                  alignItems: 'center',
+                  gap: '10px',
+                }}
+              >
+                <div>
+                  <div style={{ fontWeight: 800, fontSize: '14px', color: '#c77dff' }}>
+                    ⏩ ปลดล็อกความเร็ว 3x (ถาวร)
+                  </div>
+                  <div style={{ fontSize: '11px', color: 'var(--muted)', marginTop: '3px' }}>
+                    เร่งสปีดการต่อสู้และฟาร์มได้สูงสุด 3x ตลอดกาล
+                  </div>
+                </div>
+                <button
+                  className="pixel-btn"
+                  style={{ background: profile.unlockedSpeed3x ? '#38aa54' : '#9b59b6' }}
+                  disabled={Boolean(profile.unlockedSpeed3x) || profile.gems < UNLOCK_3X_GEMS}
+                  onClick={onUnlockSpeed3x}
+                >
+                  {profile.unlockedSpeed3x ? 'UNLOCKED ✓' : `BUY (${UNLOCK_3X_GEMS.toLocaleString()}💎)`}
+                </button>
+              </div>
+
+              {/* Premium Battle Pass */}
+              <div
+                style={{
+                  background: 'var(--panel-light)',
+                  border: `2px solid ${profile.premiumBattlePass ? '#58d68d' : '#ffce60'}`,
+                  padding: '12px',
+                  display: 'flex',
+                  justifyContent: 'space-between',
+                  alignItems: 'center',
+                  gap: '10px',
+                }}
+              >
+                <div>
+                  <div style={{ fontWeight: 800, fontSize: '14px', color: '#ffce60' }}>
+                    👑 Premium Battle Pass
+                  </div>
+                  <div style={{ fontSize: '11px', color: 'var(--muted)', marginTop: '3px' }}>
+                    รับรางวัลสาย Premium 100 ขั้น + Exclusive Lv.50 & Lv.100 ร่าง Shiny!
+                  </div>
+                </div>
+                <button
+                  className="pixel-btn"
+                  style={{
+                    background: profile.premiumBattlePass ? '#38aa54' : '#ffce60',
+                    color: profile.premiumBattlePass ? '#fff' : '#0a0810',
+                    textShadow: profile.premiumBattlePass ? undefined : 'none',
+                  }}
+                  disabled={Boolean(profile.premiumBattlePass) || profile.gems < PREMIUM_BP_COST_GEMS}
+                  onClick={onBuyPremiumBp}
+                >
+                  {profile.premiumBattlePass ? 'UNLOCKED ✓' : 'BUY (250K 💎)'}
+                </button>
+              </div>
+
+              {/* Trait Tokens Packs */}
+              <div
+                style={{
+                  background: 'var(--panel-light)',
+                  border: '2px solid #0a0810',
+                  padding: '12px',
+                  display: 'flex',
+                  justifyContent: 'space-between',
+                  alignItems: 'center',
+                  gap: '10px',
+                }}
+              >
+                <div>
+                  <div style={{ fontWeight: 800, fontSize: '14px', color: '#c77dff' }}>
+                    🔮 Trait Tokens x25
+                  </div>
+                  <div style={{ fontSize: '11px', color: 'var(--muted)', marginTop: '3px' }}>
+                    ใช้สุ่ม Trait เทพให้ตัวละครในหน้า TRAITS
+                  </div>
+                </div>
+                <button
+                  className="pixel-btn"
+                  style={{ background: '#468cff' }}
+                  disabled={profile.gems < 1500}
+                  onClick={() => onBuyShopTokens(25, 1500)}
+                >
+                  BUY (1,500💎)
+                </button>
+              </div>
+
+              <div
+                style={{
+                  background: 'var(--panel-light)',
+                  border: '2px solid #0a0810',
+                  padding: '12px',
+                  display: 'flex',
+                  justifyContent: 'space-between',
+                  alignItems: 'center',
+                  gap: '10px',
+                }}
+              >
+                <div>
+                  <div style={{ fontWeight: 800, fontSize: '14px', color: '#ff3b8b' }}>
+                    🔮 Trait Tokens x100
+                  </div>
+                  <div style={{ fontSize: '11px', color: 'var(--muted)', marginTop: '3px' }}>
+                    แพ็คใหญ่สุดคุ้ม ประหยัดเพชรกว่าเดิม
+                  </div>
+                </div>
+                <button
+                  className="pixel-btn"
+                  style={{ background: '#468cff' }}
+                  disabled={profile.gems < 5500}
+                  onClick={() => onBuyShopTokens(100, 5500)}
+                >
+                  BUY (5,500💎)
+                </button>
+              </div>
+
+              {/* Battle Pass XP */}
+              <div
+                style={{
+                  background: 'var(--panel-light)',
+                  border: '2px solid #0a0810',
+                  padding: '12px',
+                  display: 'flex',
+                  justifyContent: 'space-between',
+                  alignItems: 'center',
+                  gap: '10px',
+                }}
+              >
+                <div>
+                  <div style={{ fontWeight: 800, fontSize: '14px', color: '#58d68d' }}>
+                    ⚡ Battle Pass +2,500 XP
+                  </div>
+                  <div style={{ fontSize: '11px', color: 'var(--muted)', marginTop: '3px' }}>
+                    เร่งเลเวล Battle Pass ให้ถึง Lv.50 / Lv.100 ไวขึ้น
+                  </div>
+                </div>
+                <button
+                  className="pixel-btn"
+                  style={{ background: '#38aa54' }}
+                  disabled={profile.gems < 3000}
+                  onClick={() => onBuyBpXp(2500, 3000)}
+                >
+                  BUY (3,000💎)
+                </button>
+              </div>
+            </div>
+
+            <strong style={{ color: '#ffce60', fontSize: '13px', marginTop: '4px' }}>ยา BOOST ชั่วคราว</strong>
             <div style={{ display: 'grid', gap: '8px' }}>
               {BOOST_ITEMS.map((item) => {
                 const activeCount = profile.boosts[item.id];
@@ -1343,7 +1664,7 @@ export function LobbyModal({
           <div style={{ display: 'flex', flexDirection: 'column', gap: '12px', overflowY: 'auto' }}>
             <div>
               <strong style={{ color: '#58d68d', fontSize: '13px' }}>INDEX REWARDS</strong>
-              <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(240px, 1fr))', gap: '8px', marginTop: '6px' }}>
+              <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(225px, 1fr))', gap: '8px', marginTop: '6px' }}>
                 {INDEX_REWARDS.map((rew) => {
                   const count =
                     rew.kind === 'units'
@@ -1396,12 +1717,14 @@ export function LobbyModal({
               <div
                 style={{
                   display: 'grid',
-                  gridTemplateColumns: 'repeat(auto-fill, minmax(210px, 1fr))',
+                  gridTemplateColumns: 'repeat(auto-fill, minmax(225px, 1fr))',
                   gap: '8px',
                   marginTop: '8px',
                 }}
               >
-                {UNIT_CONFIGS.map((cfg) => {
+                {[...UNIT_CONFIGS]
+                  .sort((a, b) => RARITY_ORDER[a.rarity] - RARITY_ORDER[b.rarity])
+                  .map((cfg) => {
                   const unlocked = profile.unlockedUnitIds.includes(cfg.id);
                   const hasShiny = profile.shinyUnitIds.includes(cfg.id);
                   return (
@@ -1458,7 +1781,7 @@ export function LobbyModal({
               <div
                 style={{
                   display: 'grid',
-                  gridTemplateColumns: 'repeat(auto-fill, minmax(170px, 1fr))',
+                  gridTemplateColumns: 'repeat(auto-fill, minmax(225px, 1fr))',
                   gap: '8px',
                   marginTop: '8px',
                 }}
@@ -1499,38 +1822,37 @@ export function LobbyModal({
         {tab === 'guide' && (
           <div style={{ display: 'flex', flexDirection: 'column', gap: '10px', overflowY: 'auto', fontSize: '12px', lineHeight: 1.55 }}>
             <div style={{ background: 'var(--panel-light)', border: '2px solid #0a0810', padding: '10px 12px' }}>
-              <strong style={{ color: '#ffce60' }}>1. ระบบธาตุ (Elements)</strong>
+              <strong style={{ color: '#ffce60' }}>1. ระบบต่อสู้ Idle & การเปลี่ยนแมพ</strong>
               <div style={{ color: '#d0cae8', marginTop: '4px' }}>
-                • <span style={{ color: '#ff5d47' }}>Fire</span> ชนะ <span style={{ color: '#58d68d' }}>Wind</span> ชนะ <span style={{ color: '#ffd147' }}>Thunder</span> ชนะ <span style={{ color: '#4aa3ff' }}>Water</span> ชนะ <span style={{ color: '#ff5d47' }}>Fire</span> (ตีแรง <strong>1.25x</strong> / แพ้ทาง <strong>0.85x</strong>)<br />
-                • <span style={{ color: '#fff3a1' }}>Light</span> ↔ <span style={{ color: '#b470ff' }}>Dark</span> ตีกันเองแรง <strong>1.25x</strong> ทั้งคู่
+                • ทีมฮีโร่สูงสุด <strong>4 ตัว</strong> จะวิ่งลุยและโจมตีอัตโนมัติ พร้อมฟาร์มทองและเพชรแม้ปิดเกม (AFK)<br />
+                • ทุกๆ <strong>10 Stage</strong> แมพจะเปลี่ยนธีมและศัตรูใหม่โดยอัตโนมัติ (Pixel Valley → Magma Core → Frostbite Pass → Shadow Citadel → Celestial Ruins)<br />
+                • ความเร็วมี <strong>1x / 2x / 3x</strong> โดยความเร็ว <strong>3x</strong> ปลดล็อกถาวรได้ใน <strong>SHOP (10,000 💎)</strong>
               </div>
             </div>
 
             <div style={{ background: 'var(--panel-light)', border: '2px solid #0a0810', padding: '10px 12px' }}>
-              <strong style={{ color: '#ff7043' }}>2. สถานะดาเมจต่อเนื่อง (DoT)</strong>
+              <strong style={{ color: '#ff7043' }}>2. บอส 30 วินาที, Boss Rush & ระบบธาตุ</strong>
               <div style={{ color: '#d0cae8', marginTop: '4px' }}>
-                • <strong>Burn:</strong> เผาไหม้ต่อเนื่อง (1.6x–1.8x DMG)<br />
-                • <strong>Bleed:</strong> เลือดไหลต่อเนื่อง (1.4x–1.8x DMG)<br />
-                • <strong>Blood Clot:</strong> ระเบิดโลหิตระยะสั้นรุนแรง (1.4x DMG ใน 3 วิ)<br />
-                • <strong>Moonlit:</strong> ทำดาเมจต่อเนื่อง + <strong>Slow 10%</strong> (ซ้อนทับกับ Slow ปกติได้!)
+                • บอสประจำ Stage มีเวลาสู้ <strong>30 วินาที</strong> หากไม่ทันระบบจะสลับไปฟาร์มมอนปกติในด่านนั้นให้อัตโนมัติ กดปุ่ม <strong>ท้าทายบอสอีกครั้ง</strong> ได้เมื่ออัปเกรดพร้อม<br />
+                • <strong>Boss Rush:</strong> สู้บอสต่อเนื่องเพื่อฟาร์มเพชร (+15💎/ตัว) และทอง x3<br />
+                • <strong>ธาตุแพ้ทาง (1.25x / 0.85x):</strong> <span style={{ color: '#ff5d47' }}>Fire</span> &gt; <span style={{ color: '#58d68d' }}>Wind</span> &gt; <span style={{ color: '#ffd147' }}>Thunder</span> &gt; <span style={{ color: '#4aa3ff' }}>Water</span> &gt; <span style={{ color: '#ff5d47' }}>Fire</span> • <span style={{ color: '#fff3a1' }}>Light</span> ↔ <span style={{ color: '#b470ff' }}>Dark</span>
               </div>
             </div>
 
             <div style={{ background: 'var(--panel-light)', border: '2px solid #0a0810', padding: '10px 12px' }}>
-              <strong style={{ color: '#7df9ff' }}>3. โหมดการเล่นทั้ง 4 แบบ</strong>
+              <strong style={{ color: '#7df9ff' }}>3. อัปเกรดทีม, Passive/Skill, Traits & Evolve</strong>
               <div style={{ color: '#d0cae8', marginTop: '4px' }}>
-                • <strong>STORY:</strong> ด่าน 10 Waves เหมาะสำหรับเริ่มต้นและเก็บ WinStreak<br />
-                • <strong>INFINITE:</strong> สู้ไม่จำกัด Wave ยิ่งไกลยิ่งได้ Gems & Trait Tokens เยอะ<br />
-                • <strong>BOSS RUSH:</strong> เจอบอสทุก Wave ฟาร์ม Trait Tokens ไวที่สุด<br />
-                • <strong>CHALLENGE:</strong> ศัตรูเร็วขึ้น +45%, เลือด 1.6x, <strong>ห้ามใช้ตัว Secret</strong> (ชนะรับ +250 Gems & +8 Tokens!)
+                • อัปเกรดทอง: <strong>ATK / HP / SPD</strong> และ <strong>CRIT</strong> (+0.1% ต่อเลเวล ตันที่ <strong>100%</strong>) เช็กค่าพลังรวมได้ในแท็บ <strong>ทีม</strong><br />
+                • ตัวละครแต่ละตัวมีสกิลและ Passive เฉพาะ (เช่น เผาไหม้, ช็อต, เลือดไหล, เพิ่มทอง, บัฟทีม)<br />
+                • รวมตัวซ้ำถึง <strong>★5</strong> แล้วกด <strong>EVO</strong> เพื่อปลดล็อกร่าง 2 และสุ่ม <strong>Traits</strong> เพิ่มพลังให้เหมาะกับสาย Idle (Crit DMG, ATK SPD, Gold Drop)
               </div>
             </div>
 
             <div style={{ background: 'var(--panel-light)', border: '2px solid #0a0810', padding: '10px 12px' }}>
-              <strong style={{ color: '#c77dff' }}>4. การปั้นยูนิต & คีย์ลัด</strong>
+              <strong style={{ color: '#58d68d' }}>4. Battle Pass 100 เลเวล & Exclusive Units</strong>
               <div style={{ color: '#d0cae8', marginTop: '4px' }}>
-                • รวมตัวซ้ำถึง <strong>★5</strong> แล้วใช้ <strong>100 Gems</strong> กด <strong>EVO</strong> เพื่อปลดล็อกร่าง 2 + ฉายาและ Passive พิเศษ<br />
-                • คีย์ลัดในสนาม: <strong>1–6</strong> เลือกยูนิต • <strong>Shift+Click</strong> วางรัว • <strong>Space</strong> เริ่ม Wave • <strong>Q</strong> กดสกิลตัว Secret • <strong>Esc / คลิกขวา</strong> ยกเลิก
+                • เก็บ BP XP จากการผ่านด่านและเควสต์เพื่อไต่ถึง <strong>Lv.100</strong><br />
+                • <strong>Lv.50 (Astral Valkyrie)</strong> และ <strong>Lv.100 (Chronos Overlord)</strong>: สายฟรีรับร่างปกติ • สาย <strong>Premium (250,000 💎)</strong> รับตัวเดียวกันในร่าง <strong>✦ Shiny (+15%)</strong> พร้อมรางวัลเพชรและ Token เพิ่มทุกขั้น!
               </div>
             </div>
           </div>

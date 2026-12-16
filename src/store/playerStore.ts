@@ -1,4 +1,4 @@
-import { BATTLE_PASS_TIERS } from '../config/battlepass';
+import { BATTLE_PASS_TIERS, PREMIUM_BP_COST_GEMS } from '../config/battlepass';
 import { DOUBLE_TRAIT_CHANCE, rollRandomTrait } from '../config/traits';
 import { UNIT_CONFIGS, UNIT_MAP } from '../config/units';
 import { ActiveBoosts, GameMode, OwnedUnit, PlayerProfile, Rarity, TraitId } from '../types/game';
@@ -33,6 +33,7 @@ export function getSummonCost(count: SummonCount, banner: BannerType): number {
 export const PITY_THRESHOLD = 30;
 export const MAX_STARS = 5;
 export const EVOLVE_COST_GEMS = 100;
+export const UNLOCK_3X_GEMS = 10000;
 
 export interface AchievementDef {
   id: string;
@@ -141,7 +142,6 @@ export function createStarterProfile(): PlayerProfile {
     { uid: 'starter_kenshin', configId: 'kenshin', trait: 'none', shiny: false, stars: 0 },
     { uid: 'starter_yukina', configId: 'yukina', trait: 'none', shiny: false, stars: 0 },
     { uid: 'starter_homura', configId: 'homura', trait: 'none', shiny: false, stars: 0 },
-    { uid: 'starter_broker', configId: 'businessman', trait: 'none', shiny: false, stars: 0 },
   ];
   return {
     gems: 500,
@@ -152,6 +152,9 @@ export function createStarterProfile(): PlayerProfile {
     xp: 0,
     bpXp: 0,
     claimedBpTiers: [],
+    claimedPremiumBpTiers: [],
+    premiumBattlePass: false,
+    unlockedSpeed3x: false,
     winStreak: 0,
     unlockedUnitIds: starterUnits.map((u) => u.configId),
     shinyUnitIds: [],
@@ -186,11 +189,21 @@ export function normalizeProfile(parsed: Partial<PlayerProfile> | null | undefin
     return createStarterProfile();
   }
 
-  const inventory: OwnedUnit[] = parsed.inventory.map((u) => ({
-    ...u,
-    stars: u.stars ?? 0,
-    evolved: Boolean(u.evolved),
-  }));
+  const inventory: OwnedUnit[] = parsed.inventory
+    .filter((u) => u.configId !== 'businessman')
+    .map((u) => ({
+      ...u,
+      stars: u.stars ?? 0,
+      evolved: Boolean(u.evolved),
+      locked: Boolean(u.locked),
+    }));
+  if (inventory.length === 0) {
+    return createStarterProfile();
+  }
+
+  const ownedUidSet = new Set(inventory.map((u) => u.uid));
+  const rawLoadout = (parsed.loadoutIds ?? []).filter((id) => ownedUidSet.has(id)).slice(0, 4);
+  const loadoutIds = rawLoadout.length > 0 ? rawLoadout : inventory.slice(0, 4).map((u) => u.uid);
 
   const today = todayKey();
   const daily =
@@ -198,8 +211,8 @@ export function normalizeProfile(parsed: Partial<PlayerProfile> | null | undefin
       ? parsed.daily
       : { date: today, kills: 0, wavesCleared: 0, upgrades: 0, claimedIds: [] };
 
-  const unlocked = new Set(parsed.unlockedUnitIds ?? []);
-  const shinies = new Set(parsed.shinyUnitIds ?? []);
+  const unlocked = new Set((parsed.unlockedUnitIds ?? []).filter((id) => id !== 'businessman'));
+  const shinies = new Set((parsed.shinyUnitIds ?? []).filter((id) => id !== 'businessman'));
   for (const u of inventory) {
     unlocked.add(u.configId);
     if (u.shiny) shinies.add(u.configId);
@@ -214,6 +227,9 @@ export function normalizeProfile(parsed: Partial<PlayerProfile> | null | undefin
     xp: parsed.xp ?? 0,
     bpXp: parsed.bpXp ?? 0,
     claimedBpTiers: parsed.claimedBpTiers ?? [],
+    claimedPremiumBpTiers: parsed.claimedPremiumBpTiers ?? [],
+    premiumBattlePass: Boolean(parsed.premiumBattlePass),
+    unlockedSpeed3x: Boolean(parsed.unlockedSpeed3x),
     winStreak: parsed.winStreak ?? 0,
     unlockedUnitIds: Array.from(unlocked),
     shinyUnitIds: Array.from(shinies),
@@ -228,7 +244,7 @@ export function normalizeProfile(parsed: Partial<PlayerProfile> | null | undefin
     pvpRating: parsed.pvpRating ?? 1000,
     daily,
     inventory,
-    loadoutIds: parsed.loadoutIds ?? inventory.slice(0, 4).map((u) => u.uid),
+    loadoutIds,
   };
 }
 
@@ -308,10 +324,11 @@ function pickUnitByRarity(rarity: Rarity, banner: BannerType) {
     const featuredIds = ['natsu', 'raiden', 'vampire', 'sun_swordsman'];
     const pick = featuredIds[Math.floor(Math.random() * featuredIds.length)];
     const found = UNIT_MAP[pick];
-    if (found) return found;
+    if (found && !found.exclusive) return found;
   }
-  const pool = UNIT_CONFIGS.filter((u) => u.rarity === rarity);
-  return pool[Math.floor(Math.random() * pool.length)] ?? UNIT_CONFIGS[0];
+  const pool = UNIT_CONFIGS.filter((u) => u.rarity === rarity && !u.exclusive);
+  const fallback = UNIT_CONFIGS.filter((u) => !u.exclusive);
+  return pool[Math.floor(Math.random() * pool.length)] ?? fallback[0] ?? UNIT_CONFIGS[0];
 }
 
 export function summonGacha(
@@ -511,6 +528,7 @@ export function fuseDuplicateUnit(profile: PlayerProfile, targetUid: string): Pl
     (u) =>
       u.uid !== targetUid &&
       u.configId === target.configId &&
+      !u.locked &&
       !profile.loadoutIds.includes(u.uid)
   );
   if (dupeIdx === -1) return null;
@@ -574,11 +592,52 @@ export function toggleEquipUnit(profile: PlayerProfile, uid: string): PlayerProf
     if (profile.loadoutIds.length <= 1) return profile;
     nextLoadout = profile.loadoutIds.filter((id) => id !== uid);
   } else {
-    if (profile.loadoutIds.length >= 6) return profile;
+    if (profile.loadoutIds.length >= 4) return profile;
     nextLoadout = [...profile.loadoutIds, uid];
   }
 
   const nextProfile: PlayerProfile = { ...profile, loadoutIds: nextLoadout };
+  saveProfile(nextProfile);
+  return nextProfile;
+}
+
+export function toggleLockUnit(profile: PlayerProfile, uid: string): PlayerProfile {
+  const nextInventory = profile.inventory.map((u) =>
+    u.uid === uid ? { ...u, locked: !u.locked } : u
+  );
+  const nextProfile: PlayerProfile = { ...profile, inventory: nextInventory };
+  saveProfile(nextProfile);
+  return nextProfile;
+}
+
+export function transferShiny(profile: PlayerProfile, targetUid: string): PlayerProfile | null {
+  const targetIdx = profile.inventory.findIndex((u) => u.uid === targetUid);
+  if (targetIdx === -1) return null;
+  const target = profile.inventory[targetIdx];
+  if (target.shiny) return null;
+
+  const donorIdx = profile.inventory.findIndex(
+    (u) =>
+      u.uid !== targetUid &&
+      u.configId === target.configId &&
+      u.shiny &&
+      !u.locked &&
+      !profile.loadoutIds.includes(u.uid)
+  );
+  if (donorIdx === -1) return null;
+
+  const nextInventory = profile.inventory.map((u, idx) => {
+    if (idx === targetIdx) return { ...u, shiny: true };
+    if (idx === donorIdx) return { ...u, shiny: false };
+    return u;
+  });
+
+  const shinies = Array.from(new Set([...profile.shinyUnitIds, target.configId]));
+  const nextProfile: PlayerProfile = {
+    ...profile,
+    shinyUnitIds: shinies,
+    inventory: nextInventory,
+  };
   saveProfile(nextProfile);
   return nextProfile;
 }
@@ -608,7 +667,7 @@ export function sellUnits(
   let soldCount = 0;
 
   const nextInventory = profile.inventory.filter((u) => {
-    if (!sellSet.has(u.uid) || profile.loadoutIds.includes(u.uid)) {
+    if (!sellSet.has(u.uid) || profile.loadoutIds.includes(u.uid) || u.locked) {
       return true;
     }
     gemsEarned += getUnitSellGems(u);
@@ -768,7 +827,7 @@ export const INDEX_REWARDS: IndexRewardDef[] = [
   { id: 'idx_u6', title: 'ปลดล็อกตัวละคร 6 ตัว', kind: 'units', target: 6, rewardGems: 120, rewardTokens: 2 },
   { id: 'idx_u10', title: 'ปลดล็อกตัวละคร 10 ตัว', kind: 'units', target: 10, rewardGems: 220, rewardTokens: 4 },
   { id: 'idx_u14', title: 'ปลดล็อกตัวละคร 14 ตัว', kind: 'units', target: 14, rewardGems: 350, rewardTokens: 6 },
-  { id: 'idx_u16', title: 'สะสมตัวละครครบทุกตัว (16)', kind: 'units', target: 16, rewardGems: 600, rewardTokens: 10 },
+  { id: 'idx_u16', title: 'สะสมตัวละครครบทุกตัว (15)', kind: 'units', target: 15, rewardGems: 600, rewardTokens: 10 },
   { id: 'idx_s3', title: 'ปลดล็อก Shiny 3 ตัว', kind: 'shinies', target: 3, rewardGems: 250, rewardTokens: 4 },
 ];
 
@@ -810,7 +869,7 @@ export function loadTeamPreset(profile: PlayerProfile, idx: number): PlayerProfi
   const preset = profile.teamPresets[idx];
   if (!preset) return profile;
   const ownedSet = new Set(profile.inventory.map((u) => u.uid));
-  const validIds = preset.loadoutIds.filter((id) => ownedSet.has(id)).slice(0, 6);
+  const validIds = preset.loadoutIds.filter((id) => ownedSet.has(id)).slice(0, 4);
   if (validIds.length === 0) return profile;
   const nextProfile: PlayerProfile = { ...profile, loadoutIds: validIds };
   saveProfile(nextProfile);
@@ -878,6 +937,50 @@ export function buyBoost(profile: PlayerProfile, boostId: keyof ActiveBoosts): P
   return nextProfile;
 }
 
+export function unlockSpeed3x(profile: PlayerProfile): PlayerProfile | null {
+  if (profile.unlockedSpeed3x || profile.gems < UNLOCK_3X_GEMS) return null;
+  const nextProfile: PlayerProfile = {
+    ...profile,
+    gems: profile.gems - UNLOCK_3X_GEMS,
+    unlockedSpeed3x: true,
+  };
+  saveProfile(nextProfile);
+  return nextProfile;
+}
+
+export function buyPremiumBattlePass(profile: PlayerProfile): PlayerProfile | null {
+  if (profile.premiumBattlePass || profile.gems < PREMIUM_BP_COST_GEMS) return null;
+  const nextProfile: PlayerProfile = {
+    ...profile,
+    gems: profile.gems - PREMIUM_BP_COST_GEMS,
+    premiumBattlePass: true,
+  };
+  saveProfile(nextProfile);
+  return nextProfile;
+}
+
+export function buyShopTokens(profile: PlayerProfile, amount: number, costGems: number): PlayerProfile | null {
+  if (profile.gems < costGems) return null;
+  const nextProfile: PlayerProfile = {
+    ...profile,
+    gems: profile.gems - costGems,
+    traitTokens: profile.traitTokens + amount,
+  };
+  saveProfile(nextProfile);
+  return nextProfile;
+}
+
+export function buyBattlePassXp(profile: PlayerProfile, xpAmount: number, costGems: number): PlayerProfile | null {
+  if (profile.gems < costGems) return null;
+  const nextProfile: PlayerProfile = {
+    ...profile,
+    gems: profile.gems - costGems,
+    bpXp: profile.bpXp + xpAmount,
+  };
+  saveProfile(nextProfile);
+  return nextProfile;
+}
+
 export function recordPvpMatch(
   profile: PlayerProfile,
   won: boolean,
@@ -900,40 +1003,103 @@ export function recordPvpMatch(
   return nextProfile;
 }
 
-export function claimBattlePassTier(profile: PlayerProfile, tier: number): PlayerProfile | null {
+export function claimBattlePassTier(
+  profile: PlayerProfile,
+  tier: number,
+  isPremium = false
+): PlayerProfile | null {
   const def = BATTLE_PASS_TIERS.find((t) => t.tier === tier);
-  if (!def || profile.claimedBpTiers.includes(tier) || profile.bpXp < def.xpRequired) {
-    return null;
+  if (!def || profile.bpXp < def.xpRequired) return null;
+
+  const claimedList = profile.claimedPremiumBpTiers ?? [];
+  if (isPremium) {
+    if (!profile.premiumBattlePass || claimedList.includes(tier)) return null;
+  } else {
+    if (profile.claimedBpTiers.includes(tier)) return null;
   }
+
+  let nextInventory = profile.inventory;
+  const unlocked = new Set(profile.unlockedUnitIds);
+  const shinies = new Set(profile.shinyUnitIds);
+
+  if (def.exclusiveUnitId) {
+    const unit: OwnedUnit = {
+      uid: makeUid(),
+      configId: def.exclusiveUnitId,
+      trait: 'none',
+      shiny: isPremium,
+      stars: 0,
+    };
+    nextInventory = [unit, ...nextInventory];
+    unlocked.add(def.exclusiveUnitId);
+    if (isPremium) shinies.add(def.exclusiveUnitId);
+  }
+
   const nextProfile: PlayerProfile = {
     ...profile,
-    gems: profile.gems + def.rewardGems,
-    traitTokens: profile.traitTokens + def.rewardTokens,
-    claimedBpTiers: [...profile.claimedBpTiers, tier],
+    gems: profile.gems + (isPremium ? def.premiumGems : def.rewardGems),
+    traitTokens: profile.traitTokens + (isPremium ? def.premiumTokens : def.rewardTokens),
+    claimedBpTiers: isPremium ? profile.claimedBpTiers : [...profile.claimedBpTiers, tier],
+    claimedPremiumBpTiers: isPremium ? [...claimedList, tier] : claimedList,
+    unlockedUnitIds: Array.from(unlocked),
+    shinyUnitIds: Array.from(shinies),
+    inventory: nextInventory,
   };
   saveProfile(nextProfile);
   return nextProfile;
 }
 
 export function claimAllBattlePassTiers(profile: PlayerProfile): PlayerProfile | null {
-  const claimable = BATTLE_PASS_TIERS.filter(
+  const claimableFree = BATTLE_PASS_TIERS.filter(
     (t) => profile.bpXp >= t.xpRequired && !profile.claimedBpTiers.includes(t.tier)
   );
-  if (claimable.length === 0) return null;
+  const claimedPremList = profile.claimedPremiumBpTiers ?? [];
+  const claimablePrem = profile.premiumBattlePass
+    ? BATTLE_PASS_TIERS.filter(
+        (t) => profile.bpXp >= t.xpRequired && !claimedPremList.includes(t.tier)
+      )
+    : [];
+
+  if (claimableFree.length === 0 && claimablePrem.length === 0) return null;
 
   let gems = 0;
   let tokens = 0;
-  const claimed = [...profile.claimedBpTiers];
-  for (const t of claimable) {
+  const claimedFree = [...profile.claimedBpTiers];
+  const claimedPrem = [...claimedPremList];
+  const addedUnits: OwnedUnit[] = [];
+  const unlocked = new Set(profile.unlockedUnitIds);
+  const shinies = new Set(profile.shinyUnitIds);
+
+  for (const t of claimableFree) {
     gems += t.rewardGems;
     tokens += t.rewardTokens;
-    claimed.push(t.tier);
+    claimedFree.push(t.tier);
+    if (t.exclusiveUnitId) {
+      addedUnits.push({ uid: makeUid(), configId: t.exclusiveUnitId, trait: 'none', shiny: false, stars: 0 });
+      unlocked.add(t.exclusiveUnitId);
+    }
   }
+
+  for (const t of claimablePrem) {
+    gems += t.premiumGems;
+    tokens += t.premiumTokens;
+    claimedPrem.push(t.tier);
+    if (t.exclusiveUnitId) {
+      addedUnits.push({ uid: makeUid(), configId: t.exclusiveUnitId, trait: 'none', shiny: true, stars: 0 });
+      unlocked.add(t.exclusiveUnitId);
+      shinies.add(t.exclusiveUnitId);
+    }
+  }
+
   const nextProfile: PlayerProfile = {
     ...profile,
     gems: profile.gems + gems,
     traitTokens: profile.traitTokens + tokens,
-    claimedBpTiers: claimed,
+    claimedBpTiers: claimedFree,
+    claimedPremiumBpTiers: claimedPrem,
+    unlockedUnitIds: Array.from(unlocked),
+    shinyUnitIds: Array.from(shinies),
+    inventory: [...addedUnits, ...profile.inventory],
   };
   saveProfile(nextProfile);
   return nextProfile;
@@ -941,9 +1107,16 @@ export function claimAllBattlePassTiers(profile: PlayerProfile): PlayerProfile |
 
 
 export function getClaimableCounts(profile: PlayerProfile) {
-  const bpCount = BATTLE_PASS_TIERS.filter(
+  const freeBpCount = BATTLE_PASS_TIERS.filter(
     (t) => profile.bpXp >= t.xpRequired && !profile.claimedBpTiers.includes(t.tier)
   ).length;
+  const claimedPrem = profile.claimedPremiumBpTiers ?? [];
+  const premBpCount = profile.premiumBattlePass
+    ? BATTLE_PASS_TIERS.filter(
+        (t) => profile.bpXp >= t.xpRequired && !claimedPrem.includes(t.tier)
+      ).length
+    : 0;
+  const bpCount = freeBpCount + premBpCount;
   const missionCount = DAILY_MISSIONS.filter(
     (m) => profile.daily[m.field] >= m.target && !profile.daily.claimedIds.includes(m.id)
   ).length;

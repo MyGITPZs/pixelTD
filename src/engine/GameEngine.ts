@@ -237,7 +237,7 @@ export class GameEngine {
   }
 
   toggleSpeed() {
-    const speeds: SpeedMultiplier[] = [1, 2, 3, 5, 10];
+    const speeds: SpeedMultiplier[] = [1, 2, 3];
     const nextIdx = (speeds.indexOf(this.speedMultiplier) + 1) % speeds.length;
     this.speedMultiplier = speeds[nextIdx];
     this.emitHud();

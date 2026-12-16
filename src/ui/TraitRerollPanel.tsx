@@ -314,7 +314,7 @@ export function TraitRerollPanel({
               border: '2px solid #0a0810',
               padding: '8px',
               display: 'grid',
-              gridTemplateColumns: 'repeat(auto-fill, minmax(190px, 1fr))',
+              gridTemplateColumns: 'repeat(auto-fill, minmax(225px, 1fr))',
               gap: '5px',
               fontSize: '11px',
             }}
