@@ -178,7 +178,7 @@ export function getEnemySpriteUrl(configId: string): string {
 }
 
 export function getMapBackgroundUrl(mapId: string): string {
-  return `./maps/${mapId}.png`;
+  return `./maps/${mapId}.png?v=2`;
 }
 
 export function getCachedSprite(url: string): HTMLImageElement | null {
