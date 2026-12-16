@@ -4,6 +4,7 @@ import {
   ELEMENT_SPRITES,
   getCachedSprite,
   getEnemySpriteUrl,
+  getMapBackgroundUrl,
   getUnitSpriteUrl,
   PixelSprite,
 } from '../config/sprites';
@@ -21,33 +22,58 @@ export function renderGame(
   engine: GameEngine,
   hover: HoverState
 ) {
-  ctx.imageSmoothingEnabled = false;
+  ctx.imageSmoothingEnabled = true;
   const { cols, rows, tileSize, theme } = engine.map;
   const width = cols * tileSize;
   const height = rows * tileSize;
 
   ctx.clearRect(0, 0, width, height);
 
-  // 1. Draw tiles using MapTheme
-  for (let r = 0; r < rows; r++) {
-    for (let c = 0; c < cols; c++) {
-      const key = `${c},${r}`;
-      const x = c * tileSize;
-      const y = r * tileSize;
-      const isDark = (c + r) % 2 === 0;
-
-      if (engine.pathTiles.has(key)) {
-        ctx.fillStyle = isDark ? theme.pathA : theme.pathB;
-        ctx.fillRect(x, y, tileSize, tileSize);
-        ctx.fillStyle = 'rgba(255,255,255,0.04)';
-        ctx.fillRect(x + 4, y + 4, 4, 4);
-      } else {
-        ctx.fillStyle = isDark ? theme.grassA : theme.grassB;
-        ctx.fillRect(x, y, tileSize, tileSize);
+  // 1. Draw chibi map background (or fallback tiles while loading)
+  const mapImg = getCachedSprite(getMapBackgroundUrl(engine.map.id));
+  if (mapImg) {
+    ctx.drawImage(mapImg, 0, 0, width, height);
+    // Subtle grid & path guide when placing a unit
+    if (hover.placingUnitId) {
+      ctx.save();
+      for (let r = 0; r < rows; r++) {
+        for (let c = 0; c < cols; c++) {
+          const key = `${c},${r}`;
+          const x = c * tileSize;
+          const y = r * tileSize;
+          if (engine.pathTiles.has(key) || engine.blockedTiles.has(key)) {
+            ctx.fillStyle = 'rgba(232, 66, 78, 0.14)';
+            ctx.fillRect(x, y, tileSize, tileSize);
+          } else {
+            ctx.strokeStyle = 'rgba(255, 255, 255, 0.12)';
+            ctx.lineWidth = 1;
+            ctx.strokeRect(x, y, tileSize, tileSize);
+          }
+        }
       }
+      ctx.restore();
+    }
+  } else {
+    for (let r = 0; r < rows; r++) {
+      for (let c = 0; c < cols; c++) {
+        const key = `${c},${r}`;
+        const x = c * tileSize;
+        const y = r * tileSize;
+        const isDark = (c + r) % 2 === 0;
 
-      if (engine.blockedTiles.has(key)) {
-        drawObstacle(ctx, x, y, tileSize, theme);
+        if (engine.pathTiles.has(key)) {
+          ctx.fillStyle = isDark ? theme.pathA : theme.pathB;
+          ctx.fillRect(x, y, tileSize, tileSize);
+          ctx.fillStyle = 'rgba(255,255,255,0.04)';
+          ctx.fillRect(x + 4, y + 4, 4, 4);
+        } else {
+          ctx.fillStyle = isDark ? theme.grassA : theme.grassB;
+          ctx.fillRect(x, y, tileSize, tileSize);
+        }
+
+        if (engine.blockedTiles.has(key)) {
+          drawObstacle(ctx, x, y, tileSize, theme);
+        }
       }
     }
   }

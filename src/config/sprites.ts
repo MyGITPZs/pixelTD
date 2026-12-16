@@ -162,12 +162,23 @@ export const DOT_COLORS: Record<DotType, string> = {
 const spriteCache = new Map<string, HTMLImageElement>();
 
 export function getUnitSpriteUrl(configId: string, shiny = false, evolved = false): string {
-  const form = evolved ? 'evolved' : shiny ? 'shiny' : 'normal';
+  const form =
+    evolved && shiny
+      ? 'shiny_evolved'
+      : evolved
+        ? 'evolved'
+        : shiny
+          ? 'shiny'
+          : 'normal';
   return `./sprites/${configId}_${form}.png`;
 }
 
 export function getEnemySpriteUrl(configId: string): string {
   return `./sprites/enemy_${configId}.png`;
+}
+
+export function getMapBackgroundUrl(mapId: string): string {
+  return `./maps/${mapId}.png`;
 }
 
 export function getCachedSprite(url: string): HTMLImageElement | null {
