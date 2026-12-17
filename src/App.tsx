@@ -153,13 +153,6 @@ export default function App() {
   const [arenaToast, setArenaToast] = useState<string | null>(null);
   const [arenaResult, setArenaResult] = useState<ArenaResultSummary | null>(null);
   const lastPvpRef = useRef<{ rivalName: string; rivalPower: number; enemyElement: ArenaResultEvent['enemyElement']; rivalTeam?: PvpRivalUnit[] } | null>(null);
-  const toastTimerRef = useRef<number | null>(null);
-
-  const showArenaToast = (msg: string) => {
-    setArenaToast(msg);
-    if (toastTimerRef.current) window.clearTimeout(toastTimerRef.current);
-    toastTimerRef.current = window.setTimeout(() => setArenaToast(null), 4200);
-  };
 
   const equippedUnits = useMemo(() => {
     const order = { Secret: 0, Mythic: 1, Epic: 2, Rare: 3 };
@@ -1727,17 +1720,9 @@ export default function App() {
             volume={volume}
             muted={muted}
             reducedEffects={reducedEffects}
-            profile={profile}
-            isCloudUser={Boolean(cloudUserId)}
             onChangeVolume={setVolume}
             onToggleMute={() => setMuted((prev) => !prev)}
             onToggleReducedEffects={() => setReducedEffects((prev) => !prev)}
-            onImportProfile={(nextProfile) => {
-              const normalized = normalizeProfile(nextProfile);
-              profileRef.current = normalized;
-              setProfile(normalized);
-              showArenaToast('✅ นำเข้าข้อมูลเซฟเรียบร้อยแล้ว');
-            }}
             onClose={() => setShowSettings(false)}
           />
         </Suspense>
