@@ -1,9 +1,10 @@
 import { lazy, Suspense, useEffect, useMemo, useRef, useState } from 'react';
 import { sfx } from './audio/sfx';
 import { MAPS, MAP_BY_ID } from './config/maps';
+import { computeRelicBonuses, rollRelicDrop } from './config/relics';
 import { getUnitSpriteUrl } from './config/sprites';
 import { UNIT_MAP } from './config/units';
-import { IdleEngine, IdleHudSnapshot, IdleUpgrades, MAX_CRIT_LEVEL, UpgradeBulkMode } from './engine/IdleEngine';
+import { ArenaResultEvent, IdleEngine, IdleHudSnapshot, IdleUpgrades, MAX_CRIT_LEVEL, UpgradeBulkMode } from './engine/IdleEngine';
 import { renderIdleGame } from './engine/IdleRenderer';
 import { AuthAccount, getCurrentUser, logoutAccount } from './store/authStore';
 import {
@@ -25,10 +26,12 @@ import {
   claimIndexReward,
   createOrRenameGuild,
   deleteTeamPreset,
+  equipRelic,
   evolveUnit,
   fuseDuplicateUnit,
   getClaimableCounts,
   grantMatchRewards,
+  grantRelic,
   instantRerollUnitTrait,
   loadProfile,
   loadTeamPreset,
@@ -38,6 +41,7 @@ import {
   recordPvpMatch,
   redeemPromoCode,
   rerollUnitTrait,
+  salvageRelic,
   saveProfile,
   saveTeamPreset,
   sellUnits,
@@ -45,6 +49,7 @@ import {
   toggleEquipUnit,
   toggleLockUnit,
   transferShiny,
+  unequipRelic,
   unlockSpeed3x,
 } from './store/playerStore';
 import { OwnedUnit, PlayerProfile } from './types/game';
@@ -53,6 +58,7 @@ import type { LobbyTab } from './ui/LobbyModal';
 
 const AdminModal = lazy(() => import('./ui/AdminModal').then((m) => ({ default: m.AdminModal })));
 const LobbyModal = lazy(() => import('./ui/LobbyModal').then((m) => ({ default: m.LobbyModal })));
+const SettingsModal = lazy(() => import('./ui/SettingsModal').then((m) => ({ default: m.SettingsModal })));
 import { formatCompactNumber } from './utils/format';
 
 type BottomTab = 'upgrade' | 'team' | 'dungeon' | 'summon' | 'lobby';
@@ -81,6 +87,10 @@ const INITIAL_HUD: IdleHudSnapshot = {
   bossElement: null,
   bossTimer: null,
   bossFarmMode: false,
+  arenaLabel: null,
+  arenaTimer: null,
+  arenaDamage: 0,
+  reducedEffects: false,
   goldPerMinute: 0,
   critChancePct: 5.0,
   critDmgPct: 185,
@@ -118,7 +128,22 @@ export default function App() {
   const [showLobby, setShowLobby] = useState(false);
   const [lobbyTab, setLobbyTab] = useState<LobbyTab>('gacha');
   const [showAdmin, setShowAdmin] = useState(false);
-  const [muted, setMuted] = useState(false);
+  const [showSettings, setShowSettings] = useState(false);
+  const [volume, setVolume] = useState<number>(() => {
+    const raw = localStorage.getItem('pixel_def_volume');
+    const num = raw !== null ? Number(raw) : 0.7;
+    return Number.isFinite(num) ? Math.max(0, Math.min(1, num)) : 0.7;
+  });
+  const [muted, setMuted] = useState<boolean>(() => localStorage.getItem('pixel_def_muted') === '1');
+  const [reducedEffects, setReducedEffects] = useState<boolean>(() => localStorage.getItem('pixel_def_reduced_fx') === '1');
+  const [arenaToast, setArenaToast] = useState<string | null>(null);
+  const toastTimerRef = useRef<number | null>(null);
+
+  const showArenaToast = (msg: string) => {
+    setArenaToast(msg);
+    if (toastTimerRef.current) window.clearTimeout(toastTimerRef.current);
+    toastTimerRef.current = window.setTimeout(() => setArenaToast(null), 4200);
+  };
 
   const equippedUnits = useMemo(() => {
     const order = { Secret: 0, Mythic: 1, Epic: 2, Rare: 3 };
@@ -172,6 +197,50 @@ export default function App() {
     if (!currentUser) return;
 
     const storageKey = `pixel_def_idle_${currentUser.username}`;
+    const handleArenaResult = (result: ArenaResultEvent) => {
+      if (result.mode === 'daily_boss') {
+        const dmg = Math.max(100, Math.round(result.damageDealt));
+        const tier = dmg >= 50000 ? 4 : dmg >= 20000 ? 3 : dmg >= 8000 ? 2 : 1;
+        const gemsReward = 80 + tier * 65 + Math.min(180, Math.floor(dmg / 2000) * 10);
+        const tokensReward = 3 + tier * 2;
+        const drop = rollRelicDrop('daily_boss', tier);
+        setProfile((prev) => {
+          const updated = recordDailyBossAttempt(prev, dmg, gemsReward, tokensReward);
+          const next = grantRelic(updated ?? prev, drop);
+          profileRef.current = next;
+          return next;
+        });
+        showArenaToast(`🐉 จบ Daily Boss! +${gemsReward}💎 +${tokensReward}🎟️ • ดรอป ${drop.name}`);
+      } else if (result.mode === 'endless') {
+        const floor = result.floor ?? 1;
+        if (result.won) {
+          const gemsReward = 35 + floor * 12;
+          const tokensReward = floor % 3 === 0 ? 3 : 1;
+          const shouldDrop = floor % 2 === 0 || Math.random() < 0.45;
+          const drop = shouldDrop ? rollRelicDrop('endless', floor) : null;
+          setProfile((prev) => {
+            const updated = recordEndlessFloor(prev, floor, gemsReward, tokensReward);
+            let next = updated ?? prev;
+            if (drop) next = grantRelic(next, drop);
+            profileRef.current = next;
+            return next;
+          });
+          showArenaToast(drop ? `🗼 เคลียร์ชั้น ${floor}! +${gemsReward}💎 +${tokensReward}🎟️ • ดรอป ${drop.name}` : `🗼 เคลียร์ชั้น ${floor}! +${gemsReward}💎 +${tokensReward}🎟️`);
+        } else {
+          showArenaToast(`🗼 แพ้ที่ชั้น ${floor} — ลองอัปทีมหรือใส่ Relic เพิ่มแล้วท้าใหม่อีกครั้ง`);
+        }
+      } else if (result.mode === 'pvp') {
+        const gemsReward = result.won ? 45 : 10;
+        const ratingDelta = result.won ? 24 : -12;
+        setProfile((prev) => {
+          const next = recordPvpMatch(prev, result.won, gemsReward, ratingDelta);
+          profileRef.current = next;
+          return next;
+        });
+        showArenaToast(result.won ? `🏆 ชนะ ${result.rivalName ?? 'คู่แข่ง'}! +${gemsReward}💎 (+${ratingDelta} RP)` : `💀 แพ้ ${result.rivalName ?? 'คู่แข่ง'} +${gemsReward}💎 (${ratingDelta} RP)`);
+      }
+    };
+
     const engine = new IdleEngine(
       (snapshot) => setHud(snapshot),
       (clearedStage, kills) => {
@@ -182,7 +251,8 @@ export default function App() {
       },
       (gemsReward) => {
         setProfile((prev) => ({ ...prev, gems: prev.gems + gemsReward }));
-      }
+      },
+      handleArenaResult
     );
 
     try {
@@ -195,6 +265,8 @@ export default function App() {
     }
 
     engine.setUnlockedSpeed3x(Boolean(profileRef.current.unlockedSpeed3x));
+    engine.setReducedEffects(reducedEffects);
+    engine.setRelicBonuses(computeRelicBonuses(profileRef.current.relics, profileRef.current.equippedRelics));
     engine.syncTeam(equippedUnits);
     engineRef.current = engine;
     engine.emitHud();
@@ -245,6 +317,26 @@ export default function App() {
   useEffect(() => {
     engineRef.current?.setUnlockedSpeed3x(Boolean(profile.unlockedSpeed3x));
   }, [profile.unlockedSpeed3x]);
+
+  // Sync audio settings
+  useEffect(() => {
+    sfx.volume = volume;
+    sfx.muted = muted;
+    localStorage.setItem('pixel_def_volume', String(volume));
+    localStorage.setItem('pixel_def_muted', muted ? '1' : '0');
+  }, [volume, muted]);
+
+  // Sync reduced effects mode
+  useEffect(() => {
+    localStorage.setItem('pixel_def_reduced_fx', reducedEffects ? '1' : '0');
+    engineRef.current?.setReducedEffects(reducedEffects);
+  }, [reducedEffects]);
+
+  // Sync Relic bonuses into IdleEngine
+  useEffect(() => {
+    const bonuses = computeRelicBonuses(profile.relics, profile.equippedRelics);
+    engineRef.current?.setRelicBonuses(bonuses);
+  }, [profile.relics, profile.equippedRelics]);
 
   const handleLogout = () => {
     if (cloudUserId && currentUser) {
@@ -415,12 +507,18 @@ export default function App() {
             <button
               className="pixel-btn"
               style={{ background: '#3a3452', padding: '4px 7px', fontSize: '11px', borderRadius: '8px' }}
-              onClick={() => {
-                sfx.muted = !muted;
-                setMuted(!muted);
-              }}
+              onClick={() => setMuted((prev) => !prev)}
+              title="เปิด/ปิดเสียง"
             >
               {muted ? '🔇' : '🔊'}
+            </button>
+            <button
+              className="pixel-btn"
+              style={{ background: '#3a3452', padding: '4px 7px', fontSize: '11px', borderRadius: '8px' }}
+              onClick={() => setShowSettings(true)}
+              title="ตั้งค่า / สำรองข้อมูล"
+            >
+              ⚙️
             </button>
             {currentUser.role === 'admin' && (
               <button
@@ -583,6 +681,69 @@ export default function App() {
               </button>
             )}
           </div>
+
+          {/* Special Arena Active Banner */}
+          {hud.arenaLabel && (
+            <div
+              style={{
+                position: 'absolute',
+                top: '4px',
+                left: '50%',
+                transform: 'translateX(-50%)',
+                background: 'rgba(139, 30, 63, 0.94)',
+                border: '2px solid #ffce60',
+                borderRadius: '10px',
+                padding: '4px 10px',
+                display: 'flex',
+                alignItems: 'center',
+                gap: '8px',
+                zIndex: 8,
+                fontSize: '10px',
+                fontWeight: 800,
+                color: '#fff',
+                whiteSpace: 'nowrap',
+                boxShadow: '0 2px 10px rgba(0,0,0,0.6)',
+              }}
+            >
+              <span>{hud.arenaLabel}</span>
+              {hud.arenaTimer !== null && <span style={{ color: '#7df9ff' }}>⏱️ {hud.arenaTimer}s</span>}
+              <span style={{ color: '#ffce60' }}>DMG {formatCompactNumber(hud.arenaDamage)}</span>
+              <button
+                className="pixel-btn"
+                onClick={() => engineRef.current?.exitArenaMode()}
+                style={{ background: '#2a2240', padding: '2px 6px', fontSize: '9px', borderRadius: '5px' }}
+              >
+                ออก
+              </button>
+            </div>
+          )}
+
+          {/* Arena Result Toast */}
+          {arenaToast && (
+            <div
+              onClick={() => setArenaToast(null)}
+              style={{
+                position: 'absolute',
+                top: '46px',
+                left: '50%',
+                transform: 'translateX(-50%)',
+                maxWidth: '92%',
+                background: 'rgba(20, 16, 36, 0.95)',
+                border: '2px solid #7df9ff',
+                borderRadius: '10px',
+                padding: '6px 12px',
+                fontSize: '11px',
+                fontWeight: 800,
+                color: '#fff',
+                textAlign: 'center',
+                zIndex: 12,
+                cursor: 'pointer',
+                boxShadow: '0 4px 14px rgba(0,0,0,0.65)',
+              }}
+            >
+              {arenaToast}
+            </div>
+          )}
 
           {/* Left Floating Shortcut Icons (Shop, Battle Pass, Guide) */}
           <div
@@ -1244,6 +1405,8 @@ export default function App() {
           profile={profile}
           canEditLoadout={true}
           initialTab={lobbyTab}
+          cloudUserId={cloudUserId}
+          username={currentUser.username}
           onClose={() => setShowLobby(false)}
           onSummon={(count, banner, autoSellRarities) => {
             const res = summonGacha(profileRef.current, count, banner, autoSellRarities);
@@ -1332,8 +1495,30 @@ export default function App() {
             const next = buyBattlePassXp(profileRef.current, xpAmount, costGems);
             if (next) setProfile(next);
           }}
-          onRecordPvp={(won, gemsReward, ratingDelta) => {
-            setProfile((prev) => recordPvpMatch(prev, won, gemsReward, ratingDelta));
+          onEquipRelic={(uid) => {
+            setProfile((prev) => equipRelic(prev, uid));
+          }}
+          onUnequipRelic={(slot) => {
+            setProfile((prev) => unequipRelic(prev, slot));
+          }}
+          onSalvageRelic={(uid) => {
+            const res = salvageRelic(profileRef.current, uid);
+            if (!res) return null;
+            profileRef.current = res.profile;
+            setProfile(res.profile);
+            return { gemsEarned: res.gemsEarned, tokensEarned: res.tokensEarned };
+          }}
+          onStartDailyBoss={() => {
+            setShowLobby(false);
+            engineRef.current?.startDailyBoss();
+          }}
+          onStartEndlessFloor={(floor) => {
+            setShowLobby(false);
+            engineRef.current?.startEndlessFloor(floor);
+          }}
+          onStartPvpBattle={(rivalName, rivalPower, enemyElement) => {
+            setShowLobby(false);
+            engineRef.current?.startPvpMatch(rivalName, rivalPower, enemyElement);
           }}
           onClaimBpTier={(tier, isPremium) => {
             const next = claimBattlePassTier(profileRef.current, tier, isPremium);
@@ -1342,18 +1527,6 @@ export default function App() {
           onClaimAllBp={() => {
             const next = claimAllBattlePassTiers(profileRef.current);
             if (next) setProfile(next);
-          }}
-          onRecordDailyBoss={(damage, gemsReward, tokensReward) => {
-            const next = recordDailyBossAttempt(profileRef.current, damage, gemsReward, tokensReward);
-            if (next) {
-              profileRef.current = next;
-              setProfile(next);
-            }
-          }}
-          onRecordEndlessFloor={(floor, gemsReward, tokensReward) => {
-            const next = recordEndlessFloor(profileRef.current, floor, gemsReward, tokensReward);
-            profileRef.current = next;
-            setProfile(next);
           }}
           onCreateOrRenameGuild={(name) => {
             const next = createOrRenameGuild(profileRef.current, name);
@@ -1400,6 +1573,28 @@ export default function App() {
             }
           }}
           onClose={() => setShowAdmin(false)}
+          />
+        </Suspense>
+      )}
+
+      {showSettings && (
+        <Suspense fallback={null}>
+          <SettingsModal
+            volume={volume}
+            muted={muted}
+            reducedEffects={reducedEffects}
+            profile={profile}
+            isCloudUser={Boolean(cloudUserId)}
+            onChangeVolume={setVolume}
+            onToggleMute={() => setMuted((prev) => !prev)}
+            onToggleReducedEffects={() => setReducedEffects((prev) => !prev)}
+            onImportProfile={(nextProfile) => {
+              const normalized = normalizeProfile(nextProfile);
+              profileRef.current = normalized;
+              setProfile(normalized);
+              showArenaToast('✅ นำเข้าข้อมูลเซฟเรียบร้อยแล้ว');
+            }}
+            onClose={() => setShowSettings(false)}
           />
         </Suspense>
       )}

@@ -265,3 +265,147 @@ export async function adminUpdateCloudProfile(
   );
   return { ok: true };
 }
+
+
+// ── Online Guilds (Supabase) ──────────────────────────────────────────────────
+
+export interface CloudGuildRow {
+  id: string;
+  name: string;
+  leader_id: string;
+  level: number;
+  xp: number;
+  member_count: number;
+}
+
+export interface CloudGuildMemberRow {
+  guild_id: string;
+  user_id: string;
+  username: string;
+  role: string;
+  contribution: number;
+}
+
+export async function fetchGuildLeaderboard(): Promise<CloudGuildRow[]> {
+  const { data, error } = await supabase
+    .from('guilds')
+    .select('id, name, leader_id, level, xp, member_count')
+    .order('level', { ascending: false })
+    .order('xp', { ascending: false })
+    .limit(20);
+  if (error || !data) return [];
+  return data as CloudGuildRow[];
+}
+
+export async function fetchMyCloudGuild(
+  userId: string
+): Promise<{ guild: CloudGuildRow; members: CloudGuildMemberRow[] } | null> {
+  const { data: mem, error: memErr } = await supabase
+    .from('guild_members')
+    .select('guild_id')
+    .eq('user_id', userId)
+    .maybeSingle();
+  if (memErr || !mem?.guild_id) return null;
+
+  const { data: guild, error: gErr } = await supabase
+    .from('guilds')
+    .select('id, name, leader_id, level, xp, member_count')
+    .eq('id', mem.guild_id)
+    .maybeSingle();
+  if (gErr || !guild) return null;
+
+  const { data: members } = await supabase
+    .from('guild_members')
+    .select('guild_id, user_id, username, role, contribution')
+    .eq('guild_id', mem.guild_id)
+    .order('contribution', { ascending: false });
+
+  return {
+    guild: guild as CloudGuildRow,
+    members: (members ?? []) as CloudGuildMemberRow[],
+  };
+}
+
+export async function createCloudGuild(
+  userId: string,
+  username: string,
+  rawName: string
+): Promise<{ ok: boolean; guild?: CloudGuildRow; error?: string }> {
+  const name = rawName.trim();
+  if (name.length < 2) return { ok: false, error: 'ชื่อกิลด์ต้องมีอย่างน้อย 2 ตัวอักษร' };
+
+  const { data: guild, error } = await supabase
+    .from('guilds')
+    .insert({ name, leader_id: userId, level: 1, xp: 0, member_count: 1 })
+    .select('id, name, leader_id, level, xp, member_count')
+    .single();
+  if (error || !guild) {
+    return {
+      ok: false,
+      error: error?.message.toLowerCase().includes('unique')
+        ? 'ชื่อกิลด์นี้ถูกใช้แล้ว'
+        : error?.message ?? 'สร้างกิลด์ไม่สำเร็จ (ตรวจสอบว่ารัน migration 002_guilds.sql แล้ว)',
+    };
+  }
+
+  await supabase.from('guild_members').upsert(
+    {
+      guild_id: guild.id,
+      user_id: userId,
+      username,
+      role: 'leader',
+      contribution: 0,
+    },
+    { onConflict: 'user_id' }
+  );
+
+  return { ok: true, guild: guild as CloudGuildRow };
+}
+
+export async function joinCloudGuild(
+  userId: string,
+  username: string,
+  guildId: string
+): Promise<{ ok: boolean; error?: string }> {
+  const { error } = await supabase.from('guild_members').upsert(
+    {
+      guild_id: guildId,
+      user_id: userId,
+      username,
+      role: 'member',
+      contribution: 0,
+    },
+    { onConflict: 'user_id' }
+  );
+  if (error) return { ok: false, error: error.message };
+
+  const { count } = await supabase
+    .from('guild_members')
+    .select('user_id', { count: 'exact', head: true })
+    .eq('guild_id', guildId);
+  if (typeof count === 'number') {
+    await supabase.from('guilds').update({ member_count: Math.max(1, count) }).eq('id', guildId);
+  }
+  return { ok: true };
+}
+
+export async function leaveCloudGuild(userId: string, guildId: string): Promise<void> {
+  await supabase.from('guild_members').delete().eq('user_id', userId).eq('guild_id', guildId);
+  const { count } = await supabase
+    .from('guild_members')
+    .select('user_id', { count: 'exact', head: true })
+    .eq('guild_id', guildId);
+  if (typeof count === 'number') {
+    await supabase.from('guilds').update({ member_count: Math.max(0, count) }).eq('id', guildId);
+  }
+}
+
+export async function contributeCloudGuildXp(guildId: string, xpGain: number): Promise<void> {
+  const { error } = await supabase.rpc('contribute_guild_xp', {
+    p_guild_id: guildId,
+    p_xp: Math.max(1, Math.min(500, Math.round(xpGain))),
+  });
+  if (error) {
+    console.warn('contribute_guild_xp RPC failed:', error.message);
+  }
+}

@@ -1,11 +1,14 @@
 class RetroSfx {
   private ctx: AudioContext | null = null;
   muted = false;
+  volume = 0.7; // 0.0 - 1.0
 
   private getContext(): AudioContext | null {
-    if (this.muted) return null;
+    if (this.muted || this.volume <= 0.001) return null;
     if (!this.ctx && typeof window !== 'undefined') {
-      const AudioCtx = window.AudioContext || (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
+      const AudioCtx =
+        window.AudioContext ||
+        (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
       if (AudioCtx) {
         this.ctx = new AudioCtx();
       }
@@ -21,11 +24,12 @@ class RetroSfx {
     freqEnd: number,
     duration: number,
     type: OscillatorType = 'square',
-    volume = 0.06
+    baseVolume = 0.06
   ) {
     const ctx = this.getContext();
     if (!ctx) return;
 
+    const scaledVolume = Math.max(0.001, baseVolume * this.volume);
     const now = ctx.currentTime;
     const osc = ctx.createOscillator();
     const gain = ctx.createGain();
@@ -34,7 +38,7 @@ class RetroSfx {
     osc.frequency.setValueAtTime(freqStart, now);
     osc.frequency.exponentialRampToValueAtTime(Math.max(40, freqEnd), now + duration);
 
-    gain.gain.setValueAtTime(volume, now);
+    gain.gain.setValueAtTime(scaledVolume, now);
     gain.gain.exponentialRampToValueAtTime(0.001, now + duration);
 
     osc.connect(gain);

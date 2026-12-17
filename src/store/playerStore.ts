@@ -1,7 +1,8 @@
 import { BATTLE_PASS_TIERS, PREMIUM_BP_COST_GEMS } from '../config/battlepass';
 import { DOUBLE_TRAIT_CHANCE, rollRandomTrait } from '../config/traits';
 import { UNIT_CONFIGS, UNIT_MAP } from '../config/units';
-import { ActiveBoosts, GameMode, OwnedUnit, PlayerProfile, Rarity, TraitId } from '../types/game';
+import { RELIC_SALVAGE_GEMS, RELIC_SALVAGE_TOKENS } from '../config/relics';
+import { ActiveBoosts, GameMode, OwnedRelic, OwnedUnit, PlayerProfile, Rarity, RelicSlot, TraitId } from '../types/game';
 import { getCurrentUser } from './authStore';
 
 const STORAGE_KEY = 'anime_pixel_defense_profile_v1';
@@ -253,6 +254,8 @@ export function normalizeProfile(parsed: Partial<PlayerProfile> | null | undefin
         ? parsed.dailyBoss
         : { date: today, attemptsUsed: 0, bestDamage: parsed.dailyBoss?.bestDamage ?? 0 },
     guild: parsed.guild,
+    relics: Array.isArray(parsed.relics) ? parsed.relics : [],
+    equippedRelics: parsed.equippedRelics && typeof parsed.equippedRelics === 'object' ? parsed.equippedRelics : {},
     inventory,
     loadoutIds,
   };
@@ -1249,4 +1252,50 @@ export function claimGuildCheckIn(profile: PlayerProfile): PlayerProfile | null 
   };
   saveProfile(nextProfile);
   return nextProfile;
+}
+
+
+// ── Relics / Equipment ────────────────────────────────────────────────────────
+
+export function grantRelic(profile: PlayerProfile, relic: OwnedRelic): PlayerProfile {
+  const relics = [...(profile.relics ?? []), relic];
+  return { ...profile, relics };
+}
+
+export function equipRelic(profile: PlayerProfile, uid: string): PlayerProfile {
+  const relic = (profile.relics ?? []).find((r) => r.uid === uid);
+  if (!relic) return profile;
+  const equippedRelics = { ...(profile.equippedRelics ?? {}), [relic.slot]: uid };
+  return { ...profile, equippedRelics };
+}
+
+export function unequipRelic(profile: PlayerProfile, slot: RelicSlot): PlayerProfile {
+  const equippedRelics = { ...(profile.equippedRelics ?? {}) };
+  delete equippedRelics[slot];
+  return { ...profile, equippedRelics };
+}
+
+export function salvageRelic(
+  profile: PlayerProfile,
+  uid: string
+): { profile: PlayerProfile; gemsEarned: number; tokensEarned: number } | null {
+  const relics = profile.relics ?? [];
+  const target = relics.find((r) => r.uid === uid);
+  if (!target) return null;
+
+  const equipped = profile.equippedRelics ?? {};
+  if (equipped[target.slot] === uid) return null;
+
+  const gemsEarned = RELIC_SALVAGE_GEMS[target.rarity];
+  const tokensEarned = RELIC_SALVAGE_TOKENS[target.rarity];
+  return {
+    profile: {
+      ...profile,
+      gems: profile.gems + gemsEarned,
+      traitTokens: profile.traitTokens + tokensEarned,
+      relics: relics.filter((r) => r.uid !== uid),
+    },
+    gemsEarned,
+    tokensEarned,
+  };
 }

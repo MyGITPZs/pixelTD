@@ -1,0 +1,19 @@
+{
+  "name": "Anime Pixel Defense",
+  "short_name": "PixelDef",
+  "description": "Idle RPG & Anime Pixel Defense — ลุยด่าน ฟาร์ม AFK บอสเรด กิลด์ออนไลน์",
+  "start_url": "./",
+  "scope": "./",
+  "display": "standalone",
+  "orientation": "portrait",
+  "background_color": "#090710",
+  "theme_color": "#181226",
+  "icons": [
+    {
+      "src": "./icon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any maskable"
+    }
+  ]
+}

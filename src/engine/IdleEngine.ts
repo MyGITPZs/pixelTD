@@ -10,12 +10,22 @@ import {
   ElementType,
   FloatingText,
   OwnedUnit,
+  RelicBonuses,
   SpeedMultiplier,
   VisualEffect,
 } from '../types/game';
 
 export type UpgradeBulkMode = '1' | '10' | 'max';
-export type IdleGameMode = 'story' | 'boss_rush';
+export type IdleGameMode = 'story' | 'boss_rush' | 'daily_boss' | 'endless' | 'pvp';
+
+export interface ArenaResultEvent {
+  mode: 'daily_boss' | 'endless' | 'pvp';
+  won: boolean;
+  damageDealt: number;
+  floor?: number;
+  rivalName?: string;
+  enemyElement?: ElementType;
+}
 export const MAX_CRIT_LEVEL = 951; // 5.0% + 950 * 0.1% = 100.0%
 
 export interface SquadHero {
@@ -166,6 +176,10 @@ export interface IdleHudSnapshot {
   bossElement: ElementType | null;
   bossTimer: number | null;
   bossFarmMode: boolean;
+  arenaLabel: string | null;
+  arenaTimer: number | null;
+  arenaDamage: number;
+  reducedEffects: boolean;
   goldPerMinute: number;
   upgrades: IdleUpgrades;
   skills: IdleSkillSlot[];
@@ -226,6 +240,19 @@ export class IdleEngine {
   public pendingOfflineReward: OfflineRewardSummary | null = null;
   public bossTimer = 0;
   public bossFarmMode = false;
+  public reducedEffects = false;
+  public relicBonuses: RelicBonuses = { atkPct: 0, hpPct: 0, spdPct: 0, critPct: 0, goldPct: 0 };
+  public arenaTimer = 0;
+  public arenaFloor = 1;
+  public arenaDamage = 0;
+  public arenaRivalName = '';
+  public arenaRivalPower = 500;
+  public arenaElement: ElementType = 'Dark';
+  private arenaSavedStage = 1;
+  private arenaSavedSubWave = 1;
+  private arenaSavedMapId = MAPS[0].id;
+  private arenaSavedFarmMode = false;
+  private onArenaResult?: (result: ArenaResultEvent) => void;
   private sessionGoldEarned = 0;
   private sessionElapsed = 0;
 
@@ -293,13 +320,204 @@ export class IdleEngine {
   constructor(
     onHudUpdate: (hud: IdleHudSnapshot) => void,
     onStageClearRewards?: (stage: number, kills: number) => void,
-    onQuestClaim?: (gems: number) => void
+    onQuestClaim?: (gems: number) => void,
+    onArenaResult?: (result: ArenaResultEvent) => void
   ) {
     this.onHudUpdate = onHudUpdate;
     this.onStageClearRewards = onStageClearRewards;
     this.onQuestClaim = onQuestClaim;
+    this.onArenaResult = onArenaResult;
     this.recalcSquadHp(true);
     this.startSubWave(1);
+  }
+
+  public setReducedEffects(enabled: boolean) {
+    this.reducedEffects = enabled;
+    if (enabled) {
+      this.dustParticles = [];
+      this.effects = this.effects.slice(-4);
+    }
+    this.emitHud();
+  }
+
+  public setRelicBonuses(bonuses: RelicBonuses) {
+    const prevHpPct = this.relicBonuses.hpPct;
+    this.relicBonuses = { ...bonuses };
+    if (prevHpPct !== bonuses.hpPct) {
+      const oldMax = this.squadMaxHp;
+      this.recalcSquadHp(false);
+      if (this.squadMaxHp > oldMax) {
+        this.squadHp = Math.min(this.squadMaxHp, this.squadHp + (this.squadMaxHp - oldMax));
+      }
+    }
+    this.emitHud();
+  }
+
+  public isSpecialArena(): boolean {
+    return this.mode === 'daily_boss' || this.mode === 'endless' || this.mode === 'pvp';
+  }
+
+  private saveArenaReturnState() {
+    if (this.isSpecialArena()) return;
+    this.arenaSavedStage = this.stage;
+    this.arenaSavedSubWave = this.subWave;
+    this.arenaSavedMapId = this.mapId;
+    this.arenaSavedFarmMode = this.bossFarmMode;
+  }
+
+  private restoreStoryAfterArena(bannerMsg?: string) {
+    this.mode = 'story';
+    this.stage = this.arenaSavedStage;
+    this.mapId = this.arenaSavedMapId;
+    this.bossFarmMode = this.arenaSavedFarmMode;
+    this.arenaTimer = 0;
+    this.squadHp = this.squadMaxHp;
+    this.enemies = [];
+    this.projectiles = [];
+    this.startSubWave(this.arenaSavedSubWave);
+    if (bannerMsg) {
+      this.floatingTexts.push({
+        id: `ft_${this.nextId++}`,
+        x: this.width / 2,
+        y: 160,
+        text: bannerMsg,
+        color: '#ffce60',
+        life: 1.5,
+        maxLife: 1.5,
+      });
+    }
+    this.emitHud();
+  }
+
+  public startDailyBoss() {
+    this.saveArenaReturnState();
+    this.mode = 'daily_boss';
+    this.mapId = 'shadow_citadel';
+    this.arenaTimer = 25;
+    this.arenaDamage = 0;
+    this.squadHp = this.squadMaxHp;
+    this.enemies = [];
+    this.projectiles = [];
+    this.subWave = 5;
+    this.subWaveKills = 0;
+    this.subWaveTarget = 1;
+    this.spawnTimer = 99;
+    const bossHp = Math.max(10_000, this.getSquadAtkPower() * 220);
+    this.enemies.push({
+      instanceId: `e_${this.nextId++}`,
+      configId: 'boss_shadow',
+      name: 'DAILY RAID BOSS',
+      element: 'Dark',
+      hp: bossHp,
+      maxHp: bossHp,
+      speed: 55,
+      reward: 0,
+      atk: Math.max(12, Math.round(this.squadMaxHp * 0.055)),
+      radius: 34,
+      color: '#ff5d47',
+      isBoss: true,
+      x: this.width - 52,
+      y: 360,
+      attackTimer: 1.2,
+      slowTimer: 0,
+      slowFactor: 0,
+      dots: [],
+      hitFlashTimer: 0,
+    });
+    sfx.playPlace();
+    this.emitHud();
+  }
+
+  public startEndlessFloor(floor: number) {
+    this.saveArenaReturnState();
+    this.mode = 'endless';
+    this.arenaFloor = Math.max(1, Math.floor(floor));
+    this.mapId = this.getMapForStage((this.arenaFloor - 1) * 10 + 1).id;
+    this.arenaTimer = 35;
+    this.arenaDamage = 0;
+    this.squadHp = this.squadMaxHp;
+    this.enemies = [];
+    this.projectiles = [];
+    this.subWave = 5;
+    this.subWaveKills = 0;
+    this.subWaveTarget = 4;
+    this.spawnTimer = 0.3;
+
+    // Scale HP & ATK cleanly with floor
+    const hpScale = Math.pow(1.26, this.arenaFloor - 1);
+    const bossHp = Math.round(900 * hpScale);
+    this.enemies.push({
+      instanceId: `e_${this.nextId++}`,
+      configId: 'boss_celestial',
+      name: `TOWER F${this.arenaFloor} GUARDIAN`,
+      element: (['Fire', 'Water', 'Wind', 'Thunder', 'Light', 'Dark'] as ElementType[])[this.arenaFloor % 6],
+      hp: bossHp,
+      maxHp: bossHp,
+      speed: 48,
+      reward: 40 + this.arenaFloor * 15,
+      atk: Math.round(28 * Math.pow(1.18, this.arenaFloor - 1)),
+      radius: 30,
+      color: '#7df9ff',
+      isBoss: true,
+      x: this.width - 42,
+      y: 362,
+      attackTimer: 1.1,
+      slowTimer: 0,
+      slowFactor: 0,
+      dots: [],
+      hitFlashTimer: 0,
+    });
+    sfx.playPlace();
+    this.emitHud();
+  }
+
+  public startPvpMatch(rivalName: string, rivalPower: number, enemyElement: ElementType) {
+    this.saveArenaReturnState();
+    this.mode = 'pvp';
+    this.mapId = 'celestial_ruins';
+    this.arenaRivalName = rivalName;
+    this.arenaRivalPower = Math.max(100, rivalPower);
+    this.arenaElement = enemyElement;
+    this.arenaTimer = 30;
+    this.arenaDamage = 0;
+    this.squadHp = this.squadMaxHp;
+    this.enemies = [];
+    this.projectiles = [];
+    this.subWave = 5;
+    this.subWaveKills = 0;
+    this.subWaveTarget = 1;
+    this.spawnTimer = 99;
+
+    const rivalHp = Math.round(this.arenaRivalPower * 16);
+    const rivalAtk = Math.max(14, Math.round(this.arenaRivalPower * 0.22));
+    this.enemies.push({
+      instanceId: `e_${this.nextId++}`,
+      configId: 'boss_magma',
+      name: `PVP: ${rivalName}`,
+      element: enemyElement,
+      hp: rivalHp,
+      maxHp: rivalHp,
+      speed: 62,
+      reward: 0,
+      atk: rivalAtk,
+      radius: 30,
+      color: '#ff3b8b',
+      isBoss: true,
+      x: this.width - 46,
+      y: 358,
+      attackTimer: 1.0,
+      slowTimer: 0,
+      slowFactor: 0,
+      dots: [],
+      hitFlashTimer: 0,
+    });
+    sfx.playPlace();
+    this.emitHud();
+  }
+
+  public exitArenaMode() {
+    if (!this.isSpecialArena()) return;
+    this.restoreStoryAfterArena('กลับสู่โหมดเนื้อเรื่อง');
   }
 
   public exportData(): IdleSaveData {
@@ -910,7 +1128,7 @@ export class IdleEngine {
   }
 
   public getCritChance(): number {
-    return Math.min(1.0, 0.05 + (this.upgrades.critLevel - 1) * 0.001);
+    return Math.min(1.0, 0.05 + (this.upgrades.critLevel - 1) * 0.001 + this.relicBonuses.critPct / 100);
   }
 
   public getTeamCritDmgBonus(): number {
@@ -923,7 +1141,7 @@ export class IdleEngine {
   }
 
   public getTeamGoldMult(): number {
-    let bonus = 0;
+    let bonus = this.relicBonuses.goldPct / 100;
     for (const hero of this.heroes) {
       const mods = getCombinedTraitModifiers(hero.trait, hero.trait2);
       if (mods.farmMult > 1) bonus += mods.farmMult - 1;
@@ -962,7 +1180,7 @@ export class IdleEngine {
       );
       base += Math.max(15, stats.damage);
     }
-    const atkMult = 1 + (this.upgrades.atkLevel - 1) * 0.22;
+    const atkMult = (1 + (this.upgrades.atkLevel - 1) * 0.22) * (1 + this.relicBonuses.atkPct / 100);
     const supportMult = 1 + this.getTeamSupportBuffPct() / 100;
     const buffMult = (this.buffActive ? 1.6 : 1.0) * (this.adBuffTimer > 0 ? 1.5 : 1.0);
     return Math.round(Math.max(20, base) * atkMult * supportMult * buffMult);
@@ -970,7 +1188,7 @@ export class IdleEngine {
 
   private recalcSquadHp(fullHeal: boolean) {
     const heroBonus = Math.max(1, this.heroes.length) * 140;
-    this.squadMaxHp = Math.round((360 + heroBonus) * (1 + (this.upgrades.hpLevel - 1) * 0.25));
+    this.squadMaxHp = Math.round((360 + heroBonus) * (1 + (this.upgrades.hpLevel - 1) * 0.25) * (1 + this.relicBonuses.hpPct / 100));
     if (fullHeal) {
       this.squadHp = this.squadMaxHp;
     } else {
@@ -1061,7 +1279,7 @@ export class IdleEngine {
     if (!isEngaged) {
       this.scrollOffset += 78 * dt;
       this.marchTime += dt * 7;
-      if (this.heroes.length > 0 && Math.random() < dt * 14 && this.dustParticles.length < 24) {
+      if (!this.reducedEffects && this.heroes.length > 0 && Math.random() < dt * 14 && this.dustParticles.length < 24) {
         const h = this.heroes[Math.floor(Math.random() * this.heroes.length)];
         this.dustParticles.push({
           x: h.x - 6 + (Math.random() - 0.5) * 8,
@@ -1086,6 +1304,29 @@ export class IdleEngine {
       if (dp.life <= 0) this.dustParticles.splice(i, 1);
     }
 
+    // Special Arena countdown timer (Daily Boss / Endless / PvP)
+    if (this.isSpecialArena() && this.timeStopTimer <= 0) {
+      this.arenaTimer = Math.max(0, this.arenaTimer - dt);
+      if (this.arenaTimer <= 0) {
+        const endedMode = this.mode as 'daily_boss' | 'endless' | 'pvp';
+        const result: ArenaResultEvent = {
+          mode: endedMode,
+          won: endedMode === 'daily_boss',
+          damageDealt: this.arenaDamage,
+          floor: this.arenaFloor,
+          rivalName: this.arenaRivalName,
+          enemyElement: this.arenaElement,
+        };
+        this.restoreStoryAfterArena(
+          endedMode === 'daily_boss'
+            ? `🐉 จบเรด! ดาเมจ ${this.arenaDamage.toLocaleString()}`
+            : '⏱️ หมดเวลาต่อสู้!'
+        );
+        this.onArenaResult?.(result);
+        return;
+      }
+    }
+
     // Story Boss 30s timer
     if (this.mode === 'story' && this.subWave === 5 && this.timeStopTimer <= 0) {
       this.bossTimer = Math.max(0, this.bossTimer - dt);
@@ -1106,11 +1347,12 @@ export class IdleEngine {
     }
 
     // Update heroes
-    const spdMult = (1 + (this.upgrades.spdLevel - 1) * 0.08) * (this.buffActive ? 1.6 : 1.0);
+    const spdMult = (1 + (this.upgrades.spdLevel - 1) * 0.08) * (1 + this.relicBonuses.spdPct / 100) * (this.buffActive ? 1.6 : 1.0);
     const critChance = this.getCritChance();
     const supportMult = 1 + this.getTeamSupportBuffPct() / 100;
     const atkScale =
       (1 + (this.upgrades.atkLevel - 1) * 0.22) *
+      (1 + this.relicBonuses.atkPct / 100) *
       supportMult *
       (this.buffActive ? 1.6 : 1.0) *
       (this.adBuffTimer > 0 ? 1.5 : 1.0);
@@ -1284,7 +1526,24 @@ export class IdleEngine {
               maxLife: 0.65,
             });
             if (this.squadHp <= 0) {
-              if (this.mode === 'story' && this.subWave === 5) {
+              if (this.isSpecialArena()) {
+                const endedMode = this.mode as 'daily_boss' | 'endless' | 'pvp';
+                const result: ArenaResultEvent = {
+                  mode: endedMode,
+                  won: endedMode === 'daily_boss',
+                  damageDealt: this.arenaDamage,
+                  floor: this.arenaFloor,
+                  rivalName: this.arenaRivalName,
+                  enemyElement: this.arenaElement,
+                };
+                this.restoreStoryAfterArena(
+                  endedMode === 'daily_boss'
+                    ? `🐉 จบเรด! ดาเมจ ${this.arenaDamage.toLocaleString()}`
+                    : '💀 พ่ายแพ้!'
+                );
+                this.onArenaResult?.(result);
+                return;
+              } else if (this.mode === 'story' && this.subWave === 5) {
                 this.enterBossFarmMode('💀 สู้บอสไม่ไหว! วนฟาร์มอัตโนมัติ');
               } else {
                 this.squadDefeatedTimer = 2.0;
@@ -1312,8 +1571,29 @@ export class IdleEngine {
       if (ft.life <= 0) this.floatingTexts.splice(i, 1);
     }
 
-    // Advance subWave / Stage / Boss Rush
+    // Advance subWave / Stage / Boss Rush / Special Arena
     if (this.subWaveKills >= this.subWaveTarget && this.enemies.length === 0) {
+      if (this.isSpecialArena()) {
+        const endedMode = this.mode as 'daily_boss' | 'endless' | 'pvp';
+        const result: ArenaResultEvent = {
+          mode: endedMode,
+          won: true,
+          damageDealt: this.arenaDamage,
+          floor: this.arenaFloor,
+          rivalName: this.arenaRivalName,
+          enemyElement: this.arenaElement,
+        };
+        sfx.playWaveClear();
+        this.restoreStoryAfterArena(
+          endedMode === 'daily_boss'
+            ? `🐉 ปราบ Daily Boss สำเร็จ!`
+            : endedMode === 'endless'
+              ? `🗼 เคลียร์ชั้น ${this.arenaFloor} สำเร็จ!`
+              : `🏆 ชนะ PvP ${this.arenaRivalName}!`
+        );
+        this.onArenaResult?.(result);
+        return;
+      }
       if (this.mode === 'boss_rush') {
         this.stageClearedBannerTimer = 1.1;
         this.squadHp = Math.min(this.squadMaxHp, this.squadHp + Math.round(this.squadMaxHp * 0.4));
@@ -1366,7 +1646,10 @@ export class IdleEngine {
 
   private spawnEnemy(isBoss: boolean) {
     const map = MAP_BY_ID[this.mapId] ?? MAPS[0];
-    const diff = map.difficultyMult * Math.pow(1.16, this.stage - 1);
+    const diff =
+      this.mode === 'endless'
+        ? Math.pow(1.24, this.arenaFloor - 1)
+        : map.difficultyMult * Math.pow(1.16, this.stage - 1);
 
     let cfgId = 'slime';
     if (isBoss) {
@@ -1440,6 +1723,7 @@ export class IdleEngine {
     e.hp -= finalDmg;
     e.hitFlashTimer = 0.08;
     this.totalDamage += finalDmg;
+    if (this.isSpecialArena()) this.arenaDamage += finalDmg;
 
     const hero = this.heroes.find((h) => h.uid === sourceHeroId);
     if (hero) hero.damageDealt += finalDmg;
@@ -1454,7 +1738,7 @@ export class IdleEngine {
       });
     }
 
-    if (this.floatingTexts.length < 24) {
+    if (this.floatingTexts.length < (this.reducedEffects ? 6 : 24)) {
       this.floatingTexts.push({
         id: `ft_${this.nextId++}`,
         x: e.x + (Math.random() - 0.5) * 34,
@@ -1505,7 +1789,7 @@ export class IdleEngine {
       squadAtkPower: this.getSquadAtkPower(),
       critChancePct: Number((this.getCritChance() * 100).toFixed(1)),
       critDmgPct: Math.round((1.85 + this.getTeamCritDmgBonus()) * 100),
-      atkSpeedMult: Number(((1 + (this.upgrades.spdLevel - 1) * 0.08) * (this.buffActive ? 1.6 : 1.0)).toFixed(2)),
+      atkSpeedMult: Number(((1 + (this.upgrades.spdLevel - 1) * 0.08) * (1 + this.relicBonuses.spdPct / 100) * (this.buffActive ? 1.6 : 1.0)).toFixed(2)),
       goldBonusPct: Math.round((this.getTeamGoldMult() - 1) * 100),
       teamSupportBuffPct: this.getTeamSupportBuffPct(),
       unlockedSpeed3x: this.unlockedSpeed3x,
@@ -1522,6 +1806,17 @@ export class IdleEngine {
       bossElement: boss ? boss.element : null,
       bossTimer: this.mode === 'story' && this.subWave === 5 ? Math.ceil(this.bossTimer) : null,
       bossFarmMode: this.bossFarmMode,
+      arenaLabel:
+        this.mode === 'daily_boss'
+          ? '🐉 DAILY BOSS RAID'
+          : this.mode === 'endless'
+            ? `🗼 ENDLESS F${this.arenaFloor}`
+            : this.mode === 'pvp'
+              ? `⚔️ PVP: ${this.arenaRivalName}`
+              : null,
+      arenaTimer: this.isSpecialArena() ? Math.ceil(this.arenaTimer) : null,
+      arenaDamage: this.arenaDamage,
+      reducedEffects: this.reducedEffects,
       goldPerMinute: this.sessionElapsed >= 3 ? Math.round((this.sessionGoldEarned / this.sessionElapsed) * 60) : 0,
       upgrades: { ...this.upgrades },
       skills: this.skills.map((s) => ({ ...s })),

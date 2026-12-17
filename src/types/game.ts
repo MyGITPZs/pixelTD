@@ -157,10 +157,35 @@ export interface DailyBossState {
 }
 
 export interface GuildState {
+  id?: string;
   name: string;
   level: number;
   xp: number;
   lastCheckInDate: string;
+}
+
+export type RelicSlot = 'weapon' | 'armor' | 'artifact';
+export type RelicRarity = 'Common' | 'Rare' | 'Epic' | 'Mythic' | 'Secret';
+
+export interface OwnedRelic {
+  uid: string;
+  name: string;
+  slot: RelicSlot;
+  rarity: RelicRarity;
+  level: number;
+  atkPct: number;
+  hpPct: number;
+  spdPct: number;
+  critPct: number;
+  goldPct: number;
+}
+
+export interface RelicBonuses {
+  atkPct: number;
+  hpPct: number;
+  spdPct: number;
+  critPct: number;
+  goldPct: number;
 }
 
 export interface PlayerProfile {
@@ -190,6 +215,8 @@ export interface PlayerProfile {
   daily: DailyProgress;
   dailyBoss?: DailyBossState;
   guild?: GuildState;
+  relics?: OwnedRelic[];
+  equippedRelics?: Partial<Record<RelicSlot, string>>;
   inventory: OwnedUnit[];
   loadoutIds: string[]; // max 4 owned unit uids
 }

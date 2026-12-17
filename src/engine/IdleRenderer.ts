@@ -217,7 +217,7 @@ export function renderIdleGame(ctx: CanvasRenderingContext2D, engine: IdleEngine
   }
 
   // 5.5 Running dust particles under hero feet
-  for (const dp of engine.dustParticles) {
+  if (!engine.reducedEffects) for (const dp of engine.dustParticles) {
     const alpha = Math.max(0, dp.life / dp.maxLife);
     ctx.save();
     ctx.globalAlpha = alpha * 0.65;
@@ -344,7 +344,7 @@ export function renderIdleGame(ctx: CanvasRenderingContext2D, engine: IdleEngine
   }
 
   // 9. Visual Effects
-  for (const fx of engine.effects) {
+  if (!engine.reducedEffects) for (const fx of engine.effects) {
     const alpha = Math.max(0, fx.life / fx.maxLife);
     ctx.save();
     ctx.globalAlpha = alpha * 0.55;
