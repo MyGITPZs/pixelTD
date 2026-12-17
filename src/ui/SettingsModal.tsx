@@ -23,52 +23,31 @@ export function SettingsModal({
   const [feedback, setFeedback] = useState<string | null>(null);
 
   return (
-    <div
-      style={{
-        position: 'fixed',
-        inset: 0,
-        background: 'rgba(10, 8, 16, 0.85)',
-        display: 'flex',
-        alignItems: 'center',
-        justifyContent: 'center',
-        zIndex: 60,
-        padding: '16px',
-      }}
-    >
-      <div
-        className="pixel-box"
-        style={{
-          width: 'min(420px, 100%)',
-          padding: '14px',
-          display: 'flex',
-          flexDirection: 'column',
-          gap: '12px',
-          background: '#1a1529',
-        }}
-      >
-        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+    <div className="modal-backdrop" style={{ zIndex: 60 }}>
+      <div className="pixel-box modal-card-sm" style={{ background: '#1a1529' }}>
+        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '8px' }}>
           <strong style={{ fontSize: '15px', color: '#ffce60' }}>⚙️ ตั้งค่าเกม & PWA</strong>
-          <button className="pixel-btn" style={{ background: '#e8424e', padding: '4px 10px' }} onClick={onClose}>
-            CLOSE
+          <button className="pixel-btn" style={{ background: '#e8424e', padding: '5px 12px', fontSize: '11px' }} onClick={onClose}>
+            ปิด
           </button>
         </div>
 
         {/* Volume */}
-        <div style={{ background: '#251e38', border: '2px solid #0a0810', padding: '10px', borderRadius: '8px' }}>
-          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '6px' }}>
-            <span style={{ fontSize: '12px', fontWeight: 700, color: '#fff' }}>
-              🔊 ระดับเสียงเอฟเฟกต์: {muted ? 'ปิดเสียง' : `${Math.round(volume * 100)}%`}
+        <div className="surface-card">
+          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '8px', gap: '8px' }}>
+            <span style={{ fontSize: '13px', fontWeight: 700, color: '#fff' }}>
+              🔊 เสียงเอฟเฟกต์: {muted ? 'ปิดเสียง' : `${Math.round(volume * 100)}%`}
             </span>
             <button
               className="pixel-btn"
               onClick={onToggleMute}
               style={{
-                padding: '3px 8px',
-                fontSize: '10px',
+                padding: '4px 10px',
+                fontSize: '11px',
                 background: muted ? '#e8424e' : '#38aa54',
               }}
             >
-              {muted ? '🔇 Muted' : '🔊 ON'}
+              {muted ? '🔇 ปิด' : '🔊 เปิด'}
             </button>
           </div>
           <input
@@ -88,23 +67,20 @@ export function SettingsModal({
 
         {/* Reduced Effects */}
         <div
+          className="surface-card"
           style={{
-            background: '#251e38',
-            border: '2px solid #0a0810',
-            padding: '10px',
-            borderRadius: '8px',
             display: 'flex',
             justifyContent: 'space-between',
             alignItems: 'center',
-            gap: '8px',
+            gap: '10px',
           }}
         >
-          <div>
-            <div style={{ fontSize: '12px', fontWeight: 700, color: '#7df9ff' }}>
-              ⚡ โหมดลดเอฟเฟกต์ (ประหยัดแบต/ลื่นขึ้น)
+          <div style={{ minWidth: 0 }}>
+            <div style={{ fontSize: '13px', fontWeight: 700, color: '#7df9ff' }}>
+              ⚡ โหมดลดเอฟเฟกต์
             </div>
-            <div style={{ fontSize: '10px', color: 'var(--muted)', marginTop: '2px' }}>
-              ลดฝุ่นใต้เท้า วงระเบิด และตัวเลขดาเมจซ้อน (เหมาะกับมือถือที่เปิด 3x)
+            <div style={{ fontSize: '11px', color: 'var(--muted)', marginTop: '3px', lineHeight: 1.4 }}>
+              ลดฝุ่นใต้เท้า วงระเบิด และตัวเลขซ้อน ช่วยประหยัดแบตและลื่นขึ้นเมื่อเปิด 3x
             </div>
           </div>
           <button
@@ -114,25 +90,25 @@ export function SettingsModal({
               background: reducedEffects ? '#58d68d' : '#3a3452',
               color: reducedEffects ? '#0a0810' : '#fff',
               textShadow: reducedEffects ? 'none' : undefined,
-              padding: '5px 10px',
+              padding: '6px 12px',
               fontSize: '11px',
               flexShrink: 0,
             }}
           >
-            {reducedEffects ? 'ON' : 'OFF'}
+            {reducedEffects ? 'เปิด' : 'ปิด'}
           </button>
         </div>
 
         {/* PWA Hint & Update */}
-        <div style={{ fontSize: '10px', color: 'var(--muted)', lineHeight: 1.5, background: '#161224', padding: '8px 10px', borderRadius: '6px', border: '1px solid #3a3452', display: 'flex', flexDirection: 'column', gap: '8px' }}>
+        <div className="surface-card" style={{ fontSize: '11px', color: 'var(--muted)', lineHeight: 1.55, display: 'flex', flexDirection: 'column', gap: '10px' }}>
           <div>
-            📱 <strong style={{ color: '#fff' }}>ติดตั้งลงหน้าจอมือถือ (PWA):</strong><br />
+            <strong style={{ color: '#fff', fontSize: '12px' }}>📱 ติดตั้งลงหน้าจอมือถือ (PWA)</strong><br />
             • iOS Safari: กดปุ่มแชร์ (Share) → <em>Add to Home Screen</em><br />
             • Android Chrome: กดเมนู ⋮ → <em>Install app / Add to Home screen</em>
           </div>
           <button
             className="pixel-btn"
-            style={{ background: '#3a3452', padding: '6px 10px', fontSize: '11px', width: '100%' }}
+            style={{ background: '#3a3452', padding: '8px 12px', fontSize: '12px', width: '100%' }}
             onClick={async () => {
               try {
                 if ('serviceWorker' in navigator) {
@@ -157,7 +133,7 @@ export function SettingsModal({
             🔄 ล้างแคช / เช็กอัปเดตเกม (SW v2)
           </button>
           {feedback && (
-            <div style={{ fontSize: '11px', color: '#58d68d', fontWeight: 700 }}>{feedback}</div>
+            <div style={{ fontSize: '12px', color: '#58d68d', fontWeight: 700, textAlign: 'center' }}>{feedback}</div>
           )}
         </div>
       </div>

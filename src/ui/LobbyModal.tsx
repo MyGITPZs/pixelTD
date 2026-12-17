@@ -108,41 +108,21 @@ export function LobbyModal({
     ) : null;
 
   return (
-    <div
-      style={{
-        position: 'fixed',
-        inset: 0,
-        background: 'rgba(10, 8, 16, 0.85)',
-        display: 'flex',
-        alignItems: 'center',
-        justifyContent: 'center',
-        zIndex: 50,
-        padding: '16px',
-      }}
-    >
-      <div
-        className="pixel-box"
-        style={{
-          width: 'min(1080px, 100%)',
-          height: 'min(660px, 92vh)',
-          display: 'flex',
-          flexDirection: 'column',
-          padding: '12px',
-          gap: '10px',
-          overflow: 'hidden',
-        }}
-      >
+    <div className="modal-backdrop">
+      <div className="pixel-box modal-card">
         {/* Header Navigation */}
-        <div
-          style={{
-            display: 'flex',
-            alignItems: 'center',
-            justifyContent: 'space-between',
-            gap: '8px',
-            flexShrink: 0,
-          }}
-        >
-          <div style={{ display: 'flex', gap: '5px', overflowX: 'auto', flex: 1, minWidth: 0, whiteSpace: 'nowrap' }}>
+        <div className="lobby-header">
+          <div className="lobby-header-top">
+            <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap', fontSize: '12px' }}>
+              <span className="resource-pill" style={{ color: '#7df9ff' }}>💎 {profile.gems.toLocaleString()}</span>
+              <span className="resource-pill" style={{ color: '#c77dff' }}>T: {profile.traitTokens.toLocaleString()}</span>
+            </div>
+            <button className="pixel-btn" style={{ background: '#e8424e', padding: '5px 12px', fontSize: '11px' }} onClick={onClose}>
+              ปิด
+            </button>
+          </div>
+
+          <div className="lobby-tabs">
             <button className="pixel-btn" style={{ background: tab === 'gacha' ? '#9b59b6' : '#3a3452' }} onClick={() => setTab('gacha')}>
               SUMMON
             </button>
@@ -216,14 +196,6 @@ export function LobbyModal({
               onClick={() => setTab('guide')}
             >
               ? GUIDE
-            </button>
-          </div>
-
-          <div style={{ display: 'flex', alignItems: 'center', gap: '10px', fontSize: '12px', flexShrink: 0 }}>
-            <span style={{ color: '#7df9ff', fontWeight: 700 }}>💎 {profile.gems.toLocaleString()}</span>
-            <span style={{ color: '#c77dff', fontWeight: 700 }}>T: {profile.traitTokens.toLocaleString()}</span>
-            <button className="pixel-btn" style={{ background: '#e8424e' }} onClick={onClose}>
-              CLOSE
             </button>
           </div>
         </div>

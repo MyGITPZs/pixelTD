@@ -14,34 +14,12 @@ export function MailModal({ profile, onClaimMail, onClose }: MailModalProps) {
   const claimedSet = new Set(profile.claimedMailIds ?? []);
 
   return (
-    <div
-      style={{
-        position: 'fixed',
-        inset: 0,
-        background: 'rgba(10, 8, 16, 0.85)',
-        display: 'flex',
-        alignItems: 'center',
-        justifyContent: 'center',
-        zIndex: 62,
-        padding: '16px',
-      }}
-    >
-      <div
-        className="pixel-box"
-        style={{
-          width: 'min(480px, 100%)',
-          maxHeight: '85vh',
-          padding: '14px',
-          display: 'flex',
-          flexDirection: 'column',
-          gap: '10px',
-          background: '#1a1529',
-        }}
-      >
-        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+    <div className="modal-backdrop" style={{ zIndex: 62 }}>
+      <div className="pixel-box modal-card-sm" style={{ background: '#1a1529', overflow: 'hidden' }}>
+        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '8px', flexShrink: 0 }}>
           <strong style={{ fontSize: '15px', color: '#ffce60' }}>📬 กล่องจดหมาย & ของชดเชย</strong>
-          <button className="pixel-btn" style={{ background: '#e8424e', padding: '4px 10px' }} onClick={onClose}>
-            CLOSE
+          <button className="pixel-btn" style={{ background: '#e8424e', padding: '5px 12px', fontSize: '11px' }} onClick={onClose}>
+            ปิด
           </button>
         </div>
 
@@ -49,29 +27,29 @@ export function MailModal({ profile, onClaimMail, onClose }: MailModalProps) {
           <div
             style={{
               background: '#1d3326',
-              border: '2px solid #38aa54',
-              padding: '7px 10px',
+              border: '1px solid #38aa54',
+              padding: '8px 10px',
               fontSize: '12px',
               color: '#58d68d',
               fontWeight: 700,
-              borderRadius: '6px',
+              borderRadius: '10px',
+              flexShrink: 0,
             }}
           >
             {feedback}
           </div>
         )}
 
-        <div style={{ display: 'flex', flexDirection: 'column', gap: '8px', overflowY: 'auto' }}>
+        <div style={{ display: 'flex', flexDirection: 'column', gap: '8px', overflowY: 'auto', paddingRight: '2px' }}>
           {MAIL_ITEMS.map((mail) => {
             const claimed = claimedSet.has(mail.id);
             return (
               <div
                 key={mail.id}
+                className="surface-card"
                 style={{
-                  background: claimed ? '#161320' : '#251e38',
-                  border: `2px solid ${claimed ? '#3a3452' : '#ffce60'}`,
-                  borderRadius: '8px',
-                  padding: '10px 12px',
+                  background: claimed ? 'rgba(22, 19, 32, 0.85)' : 'var(--panel-light)',
+                  borderColor: claimed ? 'rgba(255,255,255,0.06)' : 'rgba(255, 206, 96, 0.5)',
                   display: 'flex',
                   flexDirection: 'column',
                   gap: '6px',
@@ -84,17 +62,17 @@ export function MailModal({ profile, onClaimMail, onClose }: MailModalProps) {
                   </div>
                   <span style={{ fontSize: '10px', color: 'var(--muted)', flexShrink: 0 }}>{mail.date}</span>
                 </div>
-                <div style={{ fontSize: '11px', color: '#d0cae8', lineHeight: 1.45 }}>{mail.body}</div>
-                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '8px', marginTop: '2px' }}>
+                <div style={{ fontSize: '12px', color: '#d0cae8', lineHeight: 1.5 }}>{mail.body}</div>
+                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '8px', marginTop: '2px', flexWrap: 'wrap' }}>
                   <div style={{ fontSize: '11px', color: '#7df9ff', fontWeight: 700 }}>
-                    +{mail.gems} 💎 • +{mail.tokens} T{mail.relicDrop ? ' • +1 Relic Box 🛡️' : ''}
+                    +{mail.gems} 💎 • +{mail.tokens} T{mail.relicDrop ? ' • +1 Relic 🛡️' : ''}
                   </div>
                   <button
                     className="pixel-btn"
                     disabled={claimed}
                     style={{
                       background: claimed ? '#3a3452' : '#38aa54',
-                      padding: '4px 12px',
+                      padding: '5px 12px',
                       fontSize: '11px',
                     }}
                     onClick={() => {

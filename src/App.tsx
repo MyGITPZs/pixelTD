@@ -436,57 +436,13 @@ export default function App() {
   ];
 
   return (
-    <div
-      style={{
-        height: '100vh',
-        width: '100vw',
-        background: '#090710',
-        display: 'flex',
-        alignItems: 'center',
-        justifyContent: 'center',
-        overflow: 'hidden',
-      }}
-    >
-      {/* Portrait Mobile Game Frame (9:16) */}
-      <div
-        className="pixel-box"
-        style={{
-          width: 'min(100vw, 440px)',
-          height: 'min(100vh, 860px)',
-          display: 'flex',
-          flexDirection: 'column',
-          overflow: 'hidden',
-          position: 'relative',
-          background: '#12101a',
-        }}
-      >
+    <div className="app-root">
+      {/* Responsive Game Shell */}
+      <div className="pixel-box game-shell">
         {/* Top Bar: Avatar, Gems, Gold, Speed, Menu */}
-        <header
-          style={{
-            display: 'flex',
-            alignItems: 'center',
-            justifyContent: 'space-between',
-            padding: '6px 8px',
-            background: 'rgba(18, 16, 26, 0.95)',
-            borderBottom: '2px solid #0a0810',
-            gap: '6px',
-            zIndex: 2,
-          }}
-        >
-          <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
-            <div
-              style={{
-                width: '30px',
-                height: '30px',
-                borderRadius: '6px',
-                background: '#2d2742',
-                border: '2px solid #ffce60',
-                display: 'flex',
-                alignItems: 'center',
-                justifyContent: 'center',
-                overflow: 'hidden',
-              }}
-            >
+        <header className="top-bar">
+          <div className="top-left">
+            <div className="top-avatar">
               {leadHero && (
                 <img
                   src={getUnitSpriteUrl(leadHero.configId, leadHero.shiny, Boolean(leadHero.evolved))}
@@ -495,55 +451,34 @@ export default function App() {
                 />
               )}
             </div>
-            <div style={{ display: 'flex', gap: '6px', fontSize: '11px', fontWeight: 800 }}>
-              <span
-                style={{
-                  background: '#1f1b2e',
-                  border: '1px solid #3a3452',
-                  padding: '3px 7px',
-                  borderRadius: '10px',
-                  color: '#ff5d8f',
-                }}
-              >
+            <div className="resource-group">
+              <span className="resource-pill" style={{ color: '#ff6e9c' }}>
                 💎 {formatCompactNumber(profile.gems)}
               </span>
-              <span
-                style={{
-                  background: '#1f1b2e',
-                  border: '1px solid #3a3452',
-                  padding: '3px 7px',
-                  borderRadius: '10px',
-                  color: '#ffce60',
-                }}
-              >
+              <span className="resource-pill" style={{ color: '#ffce60' }}>
                 🪙 {formatCompactNumber(hud.gold)}
               </span>
             </div>
           </div>
 
-          <div style={{ display: 'flex', alignItems: 'center', gap: '4px' }}>
+          <div className="top-actions">
             <button
-              className="pixel-btn"
+              className="pixel-btn top-icon-btn"
               style={{
-                background: hud.speedMultiplier > 1 ? '#9b59b6' : '#3a3452',
-                padding: '4px 8px',
-                fontSize: '11px',
-                borderRadius: '8px',
+                background: hud.speedMultiplier > 1 ? '#8e44ad' : '#322b49',
               }}
               onClick={() => engineRef.current?.toggleSpeed()}
+              title="ปรับความเร็วเกม"
             >
-              ⏩ {hud.speedMultiplier}x
+              {hud.speedMultiplier}x
             </button>
             {!profile.unlockedSpeed3x && (
               <button
-                className="pixel-btn"
+                className="pixel-btn top-icon-btn"
                 title="ปลดล็อกความเร็ว 3x ใน Shop (10,000💎)"
                 style={{
                   background: '#4b2d69',
                   borderColor: '#c77dff',
-                  padding: '4px 6px',
-                  fontSize: '10px',
-                  borderRadius: '8px',
                   color: '#ffce60',
                 }}
                 onClick={() => {
@@ -555,8 +490,8 @@ export default function App() {
               </button>
             )}
             <button
-              className="pixel-btn"
-              style={{ background: '#3a3452', padding: '4px 7px', fontSize: '11px', borderRadius: '8px' }}
+              className="pixel-btn top-icon-btn"
+              style={{ background: '#322b49' }}
               onClick={() => setMuted((prev) => !prev)}
               title="เปิด/ปิดเสียง"
             >
@@ -564,6 +499,7 @@ export default function App() {
             </button>
             {cloudUserId && (
               <span
+                className="cloud-pill"
                 title={
                   cloudSyncStatus === 'saving'
                     ? 'กำลังบันทึกขึ้น Cloud...'
@@ -572,10 +508,6 @@ export default function App() {
                       : 'บันทึก Cloud ล่าสุดแล้ว'
                 }
                 style={{
-                  fontSize: '11px',
-                  padding: '2px 5px',
-                  borderRadius: '6px',
-                  background: '#1f1b2e',
                   border: `1px solid ${
                     cloudSyncStatus === 'error'
                       ? '#e8424e'
@@ -589,8 +521,8 @@ export default function App() {
               </span>
             )}
             <button
-              className="pixel-btn"
-              style={{ background: '#3a3452', padding: '4px 7px', fontSize: '11px', borderRadius: '8px', position: 'relative' }}
+              className="pixel-btn top-icon-btn"
+              style={{ background: '#322b49', position: 'relative' }}
               onClick={() => setShowMail(true)}
               title="กล่องจดหมาย & ของชดเชย"
             >
@@ -606,8 +538,9 @@ export default function App() {
                     fontSize: '9px',
                     fontWeight: 900,
                     padding: '0 4px',
-                    borderRadius: '8px',
+                    borderRadius: '99px',
                     border: '1px solid #0a0810',
+                    lineHeight: 1.3,
                   }}
                 >
                   {unreadMailCount}
@@ -615,27 +548,27 @@ export default function App() {
               )}
             </button>
             <button
-              className="pixel-btn"
-              style={{ background: '#3a3452', padding: '4px 7px', fontSize: '11px', borderRadius: '8px' }}
+              className="pixel-btn top-icon-btn"
+              style={{ background: '#322b49' }}
               onClick={() => setShowSettings(true)}
-              title="ตั้งค่า / สำรองข้อมูล"
+              title="ตั้งค่าเกม & PWA"
             >
               ⚙️
             </button>
             {currentUser.role === 'admin' && (
               <button
-                className="pixel-btn"
-                style={{ background: '#ffce60', color: '#0a0810', textShadow: 'none', padding: '4px 6px', fontSize: '10px', borderRadius: '8px' }}
+                className="pixel-btn top-icon-btn"
+                style={{ background: '#ffce60', color: '#0a0810', textShadow: 'none', fontSize: '10px' }}
                 onClick={() => setShowAdmin(true)}
               >
                 ADM
               </button>
             )}
             <button
-              className="pixel-btn"
-              style={{ background: '#e8424e', padding: '4px 6px', fontSize: '10px', borderRadius: '8px' }}
+              className="pixel-btn top-icon-btn"
+              style={{ background: '#d93d49' }}
               onClick={handleLogout}
-              title="Logout"
+              title="ออกจากระบบ"
             >
               ⏻
             </button>
@@ -847,20 +780,20 @@ export default function App() {
             </div>
           )}
 
-          {/* Left Floating Shortcut Icons (Shop, Battle Pass, Guide) */}
+          {/* Left Floating Shortcut Icons (Shop, Battle Pass) */}
           <div
             style={{
               position: 'absolute',
-              top: '14px',
+              top: '10px',
               left: '8px',
               display: 'flex',
               flexDirection: 'column',
-              gap: '6px',
+              gap: '5px',
             }}
           >
             <button
-              className="pixel-btn"
-              style={{ background: '#e8424e', padding: '5px 7px', fontSize: '10px', borderRadius: '8px' }}
+              className="pixel-btn arena-chip"
+              style={{ background: 'rgba(217, 61, 73, 0.92)' }}
               onClick={() => {
                 setLobbyTab('shop');
                 setShowLobby(true);
@@ -869,8 +802,8 @@ export default function App() {
               🛒 SHOP
             </button>
             <button
-              className="pixel-btn"
-              style={{ background: '#38aa54', padding: '5px 7px', fontSize: '10px', borderRadius: '8px' }}
+              className="pixel-btn arena-chip"
+              style={{ background: 'rgba(46, 148, 72, 0.92)' }}
               onClick={() => {
                 setLobbyTab('battlepass');
                 setShowLobby(true);
@@ -887,16 +820,16 @@ export default function App() {
           <div
             style={{
               position: 'absolute',
-              top: '14px',
+              top: '10px',
               right: '8px',
               display: 'flex',
               flexDirection: 'column',
-              gap: '6px',
+              gap: '5px',
             }}
           >
             <button
-              className="pixel-btn"
-              style={{ background: '#468cff', padding: '5px 7px', fontSize: '10px', borderRadius: '8px' }}
+              className="pixel-btn arena-chip"
+              style={{ background: 'rgba(62, 128, 240, 0.92)' }}
               onClick={() => {
                 setLobbyTab('guide');
                 setShowLobby(true);
@@ -905,8 +838,8 @@ export default function App() {
               ❓ GUIDE
             </button>
             <button
-              className="pixel-btn"
-              style={{ background: '#9b59b6', padding: '5px 7px', fontSize: '10px', borderRadius: '8px' }}
+              className="pixel-btn arena-chip"
+              style={{ background: 'rgba(138, 74, 176, 0.92)' }}
               onClick={() => {
                 setLobbyTab('achievements');
                 setShowLobby(true);
@@ -916,18 +849,17 @@ export default function App() {
             </button>
           </div>
 
-          {/* Top-Right Compact Quest Card (tucked under ACHV so arena stays clear) */}
+          {/* Top-Right Compact Quest Card (responsive width so arena stays clear) */}
           <div
+            className="arena-chip"
             onClick={() => engineRef.current?.claimQuest()}
             style={{
               position: 'absolute',
               right: '8px',
-              top: '76px',
-              width: '176px',
-              background: questReady ? 'rgba(56, 170, 84, 0.92)' : 'rgba(18, 16, 26, 0.78)',
-              border: `2px solid ${questReady ? '#ffce60' : '#4a3e54'}`,
-              borderRadius: '8px',
-              padding: '4px 7px',
+              top: '72px',
+              width: 'min(176px, 46%)',
+              background: questReady ? 'rgba(46, 148, 72, 0.92)' : 'rgba(18, 16, 28, 0.82)',
+              border: `1.5px solid ${questReady ? '#ffce60' : 'rgba(255,255,255,0.16)'}`,
               textAlign: 'left',
               color: '#fff',
               cursor: questReady ? 'pointer' : 'default',
@@ -1142,44 +1074,37 @@ export default function App() {
           )}
         </div>
 
-        {/* Combat Power Sub-Header (matching อัพเกรด + Sword Power bar) */}
+        {/* Combat Power Sub-Header */}
         <div
           style={{
             display: 'flex',
             alignItems: 'center',
             justifyContent: 'space-between',
-            padding: '5px 10px',
-            background: '#48286b',
-            borderTop: '2px solid #0a0810',
-            borderBottom: '2px solid #0a0810',
-            fontSize: '12px',
-            fontWeight: 800,
+            flexWrap: 'wrap',
+            gap: '4px',
+            padding: '6px 10px',
+            background: 'linear-gradient(90deg, #321f4f 0%, #241938 100%)',
+            borderTop: '1px solid var(--border)',
+            borderBottom: '1px solid var(--border)',
+            fontSize: '11px',
+            fontWeight: 700,
+            flexShrink: 0,
           }}
         >
-          <span style={{ color: '#fff' }}>
-            ⚔️ พลังทีม: <strong style={{ color: '#ffce60' }}>{formatCompactNumber(hud.squadAtkPower)}</strong>
+          <span style={{ color: '#fff', whiteSpace: 'nowrap' }}>
+            ⚔️ พลังทีม <strong style={{ color: '#ffce60' }}>{formatCompactNumber(hud.squadAtkPower)}</strong>
           </span>
-          <span style={{ color: '#7df9ff', fontSize: '10px' }}>
-            DPS: {formatCompactNumber(hud.totalDamage / Math.max(1, hud.elapsed))}/s • 🪙 {formatCompactNumber(hud.goldPerMinute)}/m • ❤️ {hud.squadHp}/{hud.squadMaxHp}
+          <span style={{ color: '#7df9ff', fontSize: '10px', whiteSpace: 'nowrap' }}>
+            DPS {formatCompactNumber(hud.totalDamage / Math.max(1, hud.elapsed))}/s • 🪙 {formatCompactNumber(hud.goldPerMinute)}/m • ❤️ {formatCompactNumber(hud.squadHp)}/{formatCompactNumber(hud.squadMaxHp)}
           </span>
         </div>
 
         {/* Middle Bottom Panel Content (Upgrades / Team / Stage Select) */}
-        <div
-          style={{
-            height: '180px',
-            background: '#1c172b',
-            padding: '8px',
-            overflowY: 'auto',
-            display: 'flex',
-            flexDirection: 'column',
-            gap: '6px',
-          }}
-        >
+        <div className="bottom-panel">
           {bottomTab === 'upgrade' && (
-            <div style={{ display: 'flex', flexDirection: 'column', gap: '6px' }}>
-              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-                <span style={{ fontSize: '10px', color: 'var(--muted)' }}>จำนวนอัปเกรดต่อครั้ง:</span>
+            <div style={{ display: 'flex', flexDirection: 'column', gap: '7px' }}>
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '6px' }}>
+                <span style={{ fontSize: '11px', color: 'var(--muted)' }}>จำนวนอัปเกรดต่อครั้ง</span>
                 <div style={{ display: 'flex', gap: '4px' }}>
                   {(['1', '10', 'max'] as UpgradeBulkMode[]).map((m) => (
                     <button
@@ -1187,10 +1112,10 @@ export default function App() {
                       className="pixel-btn"
                       onClick={() => setUpgradeMult(m)}
                       style={{
-                        padding: '2px 8px',
+                        padding: '3px 9px',
                         fontSize: '10px',
                         borderRadius: '6px',
-                        background: upgradeMult === m ? '#ffce60' : '#2a2240',
+                        background: upgradeMult === m ? '#ffce60' : '#2e2645',
                         color: upgradeMult === m ? '#0a0810' : '#fff',
                         textShadow: upgradeMult === m ? 'none' : undefined,
                       }}
@@ -1200,7 +1125,7 @@ export default function App() {
                   ))}
                 </div>
               </div>
-              <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '6px' }}>
+              <div className="upgrade-grid">
                 {upgradeItems.map((u) => {
                   const lv = hud.upgrades[u.key];
                   const isCritMaxed = u.key === 'critLevel' && lv >= MAX_CRIT_LEVEL;
@@ -1298,7 +1223,7 @@ export default function App() {
                   <div style={{ color: '#58d68d', fontWeight: 800 }}>+{hud.teamSupportBuffPct}% Team DMG</div>
                 </div>
               </div>
-              <div style={{ display: 'grid', gridTemplateColumns: 'repeat(4, 1fr)', gap: '6px' }}>
+              <div className="team-grid">
                 {equippedUnits.map((unit) => {
                   const cfg = UNIT_MAP[unit.configId];
                   if (!cfg) return null;
@@ -1442,17 +1367,8 @@ export default function App() {
           )}
         </div>
 
-        {/* Bottom 5-Tab Navigation Bar (matching screenshot) */}
-        <nav
-          style={{
-            display: 'grid',
-            gridTemplateColumns: 'repeat(5, 1fr)',
-            background: '#8d5b32',
-            borderTop: '3px solid #0a0810',
-            height: '56px',
-            flexShrink: 0,
-          }}
-        >
+        {/* Bottom 5-Tab Navigation Bar */}
+        <nav className="bottom-nav">
           {[
             { id: 'upgrade' as BottomTab, label: 'อัพเกรด', icon: '⚔️' },
             { id: 'team' as BottomTab, label: 'ทีม', icon: '👥' },
@@ -1464,6 +1380,7 @@ export default function App() {
             return (
               <button
                 key={tab.id}
+                className={`bottom-nav-btn${active ? ' active' : ''}`}
                 onClick={() => {
                   sfx.playPlace();
                   if (tab.id === 'summon') {
@@ -1476,24 +1393,8 @@ export default function App() {
                     setBottomTab(tab.id);
                   }
                 }}
-                style={{
-                  background: active ? '#b37642' : 'transparent',
-                  border: 'none',
-                  borderRight: '1px solid rgba(0,0,0,0.3)',
-                  color: '#fff',
-                  fontFamily: 'inherit',
-                  fontWeight: 800,
-                  fontSize: '11px',
-                  display: 'flex',
-                  flexDirection: 'column',
-                  alignItems: 'center',
-                  justifyContent: 'center',
-                  gap: '2px',
-                  cursor: 'pointer',
-                  textShadow: '1px 1px 0 #000',
-                }}
               >
-                <span style={{ fontSize: '16px' }}>{tab.icon}</span>
+                <span style={{ fontSize: '17px', lineHeight: 1 }}>{tab.icon}</span>
                 <span>{tab.label}</span>
               </button>
             );
