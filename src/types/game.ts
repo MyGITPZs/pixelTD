@@ -173,6 +173,7 @@ export interface OwnedRelic {
   slot: RelicSlot;
   rarity: RelicRarity;
   level: number;
+  locked?: boolean;
   atkPct: number;
   hpPct: number;
   spdPct: number;
@@ -213,6 +214,8 @@ export interface PlayerProfile {
   pvpWins: number;
   pvpRating: number;
   daily: DailyProgress;
+  dailyLogin?: { lastClaimDate: string; streak: number };
+  claimedMailIds?: string[];
   dailyBoss?: DailyBossState;
   guild?: GuildState;
   relics?: OwnedRelic[];

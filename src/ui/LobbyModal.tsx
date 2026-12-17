@@ -35,7 +35,11 @@ export function LobbyModal({
   onSellUnits,
   onEquipRelic,
   onUnequipRelic,
+  onToggleLockRelic,
+  onUpgradeRelic,
+  onAutoEquipRelics,
   onSalvageRelic,
+  onSalvageRelicsBulk,
   onClaimMission,
   onClaimAchievement,
   onClaimIndexReward,
@@ -52,6 +56,8 @@ export function LobbyModal({
   onStartPvpBattle,
   onCreateOrRenameGuild,
   onGuildCheckIn,
+  onBuyGuildShopItem,
+  onClaimDailyLogin,
   onClaimBpTier,
   onClaimAllBp,
   onRedeemCode,
@@ -249,7 +255,11 @@ export function LobbyModal({
             profile={profile}
             onEquipRelic={onEquipRelic}
             onUnequipRelic={onUnequipRelic}
+            onToggleLockRelic={onToggleLockRelic}
+            onUpgradeRelic={onUpgradeRelic}
+            onAutoEquipRelics={onAutoEquipRelics}
             onSalvageRelic={onSalvageRelic}
+            onSalvageRelicsBulk={onSalvageRelicsBulk}
           />
         )}
         {tab === 'traits' && (
@@ -289,12 +299,14 @@ export function LobbyModal({
             onStartEndlessFloor={onStartEndlessFloor}
             onCreateOrRenameGuild={onCreateOrRenameGuild}
             onGuildCheckIn={onGuildCheckIn}
+            onBuyGuildShopItem={onBuyGuildShopItem}
           />
         )}
         {tab === 'pvp' && <PvpTab profile={profile} onStartPvpBattle={onStartPvpBattle} />}
         {tab === 'missions' && (
           <MissionsTab
             profile={profile}
+            onClaimDailyLogin={onClaimDailyLogin}
             onClaimMission={onClaimMission}
             onClaimAchievement={onClaimAchievement}
             onRedeemCode={onRedeemCode}

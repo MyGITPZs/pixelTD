@@ -3,7 +3,7 @@ import { getElementMultiplier } from '../config/elements';
 import { ENEMY_MAP } from '../config/enemies';
 import { MAPS, MAP_BY_ID } from '../config/maps';
 import { getCombinedTraitModifiers } from '../config/traits';
-import { getUnitStatsAtLevel, UNIT_MAP } from '../config/units';
+import { getUnitStatsAtLevel, UNIT_CONFIGS, UNIT_MAP } from '../config/units';
 import {
   ActiveDot,
   DotType,
@@ -18,6 +18,12 @@ import {
 export type UpgradeBulkMode = '1' | '10' | 'max';
 export type IdleGameMode = 'story' | 'boss_rush' | 'daily_boss' | 'endless' | 'pvp';
 
+export interface PvpRivalUnit {
+  configId: string;
+  shiny?: boolean;
+  evolved?: boolean;
+}
+
 export interface ArenaResultEvent {
   mode: 'daily_boss' | 'endless' | 'pvp';
   won: boolean;
@@ -25,6 +31,8 @@ export interface ArenaResultEvent {
   floor?: number;
   rivalName?: string;
   enemyElement?: ElementType;
+  rivalPower?: number;
+  rivalTeam?: PvpRivalUnit[];
 }
 export const MAX_CRIT_LEVEL = 951; // 5.0% + 950 * 0.1% = 100.0%
 
@@ -68,6 +76,11 @@ export interface SideEnemy {
   slowFactor: number;
   dots: ActiveDot[];
   hitFlashTimer: number;
+  isHeroSprite?: boolean;
+  shiny?: boolean;
+  evolved?: boolean;
+  targetX?: number;
+  attackAnimTimer?: number;
 }
 
 export interface SideProjectile {
@@ -247,6 +260,7 @@ export class IdleEngine {
   public arenaDamage = 0;
   public arenaRivalName = '';
   public arenaRivalPower = 500;
+  public arenaRivalTeam: PvpRivalUnit[] = [];
   public arenaElement: ElementType = 'Dark';
   private arenaSavedStage = 1;
   private arenaSavedSubWave = 1;
@@ -471,7 +485,12 @@ export class IdleEngine {
     this.emitHud();
   }
 
-  public startPvpMatch(rivalName: string, rivalPower: number, enemyElement: ElementType) {
+  public startPvpMatch(
+    rivalName: string,
+    rivalPower: number,
+    enemyElement: ElementType,
+    rivalTeam?: PvpRivalUnit[]
+  ) {
     this.saveArenaReturnState();
     this.mode = 'pvp';
     this.mapId = 'celestial_ruins';
@@ -485,32 +504,64 @@ export class IdleEngine {
     this.projectiles = [];
     this.subWave = 5;
     this.subWaveKills = 0;
-    this.subWaveTarget = 1;
     this.spawnTimer = 99;
 
-    const rivalHp = Math.round(this.arenaRivalPower * 16);
-    const rivalAtk = Math.max(14, Math.round(this.arenaRivalPower * 0.22));
-    this.enemies.push({
-      instanceId: `e_${this.nextId++}`,
-      configId: 'boss_magma',
-      name: `PVP: ${rivalName}`,
-      element: enemyElement,
-      hp: rivalHp,
-      maxHp: rivalHp,
-      speed: 62,
-      reward: 0,
-      atk: rivalAtk,
-      radius: 30,
-      color: '#ff3b8b',
-      isBoss: true,
-      x: this.width - 46,
-      y: 358,
-      attackTimer: 1.0,
-      slowTimer: 0,
-      slowFactor: 0,
-      dots: [],
-      hitFlashTimer: 0,
+    const pool = UNIT_CONFIGS.filter((u) => u.role === 'DPS' && u.id !== 'businessman');
+    const resolvedTeam: PvpRivalUnit[] =
+      rivalTeam && rivalTeam.length > 0
+        ? rivalTeam.slice(0, 4)
+        : Array.from({ length: 4 }, (_, i) => {
+            const pick = pool[(Math.floor(Math.random() * pool.length) + i) % pool.length];
+            return {
+              configId: pick?.id ?? 'kenshin',
+              shiny: Math.random() < 0.2,
+              evolved: Math.random() < 0.25,
+            };
+          });
+    this.arenaRivalTeam = resolvedTeam;
+    this.subWaveTarget = resolvedTeam.length;
+
+    const enemySlots = [
+      { x: 282, y: 336 }, // front top
+      { x: 286, y: 382 }, // front bot
+      { x: 342, y: 334 }, // back top
+      { x: 346, y: 378 }, // back bot
+    ];
+
+    const perUnitHp = Math.round((this.arenaRivalPower * 4.2) / Math.max(1, resolvedTeam.length / 4));
+    const perUnitAtk = Math.max(6, Math.round(this.arenaRivalPower * 0.055));
+
+    resolvedTeam.forEach((member, idx) => {
+      const cfg = UNIT_MAP[member.configId] ?? pool[0];
+      const slot = enemySlots[idx] ?? { x: 300, y: 356 };
+      const isLead = idx === 0;
+      this.enemies.push({
+        instanceId: `pvp_${this.nextId++}`,
+        configId: cfg?.id ?? member.configId,
+        name: cfg?.name ?? member.configId,
+        element: cfg?.element ?? enemyElement,
+        hp: isLead ? Math.round(perUnitHp * 1.2) : perUnitHp,
+        maxHp: isLead ? Math.round(perUnitHp * 1.2) : perUnitHp,
+        speed: 78,
+        reward: 0,
+        atk: isLead ? Math.round(perUnitAtk * 1.15) : perUnitAtk,
+        radius: 20,
+        color: cfg?.color ?? '#ff3b8b',
+        isBoss: isLead,
+        x: this.width + 20 + idx * 18,
+        y: slot.y,
+        targetX: slot.x,
+        attackTimer: 0.7 + idx * 0.16,
+        slowTimer: 0,
+        slowFactor: 0,
+        dots: [],
+        hitFlashTimer: 0,
+        isHeroSprite: true,
+        shiny: Boolean(member.shiny),
+        evolved: Boolean(member.evolved),
+      });
     });
+
     sfx.playPlace();
     this.emitHud();
   }
@@ -1316,6 +1367,8 @@ export class IdleEngine {
           floor: this.arenaFloor,
           rivalName: this.arenaRivalName,
           enemyElement: this.arenaElement,
+          rivalPower: this.arenaRivalPower,
+          rivalTeam: this.arenaRivalTeam,
         };
         this.restoreStoryAfterArena(
           endedMode === 'daily_boss'
@@ -1506,6 +1559,9 @@ export class IdleEngine {
     for (let i = this.enemies.length - 1; i >= 0; i--) {
       const e = this.enemies[i];
       if (e.hitFlashTimer > 0) e.hitFlashTimer = Math.max(0, e.hitFlashTimer - dt);
+      if (e.attackAnimTimer && e.attackAnimTimer > 0) {
+        e.attackAnimTimer = Math.max(0, e.attackAnimTimer - dt);
+      }
 
       if (this.timeStopTimer <= 0) {
         for (let d = e.dots.length - 1; d >= 0; d--) {
@@ -1515,12 +1571,29 @@ export class IdleEngine {
           if (dot.remaining <= 0) e.dots.splice(d, 1);
         }
 
-        if (e.x > 192) {
+        const stopX = e.targetX ?? 192;
+        if (e.x > stopX) {
           e.x -= e.speed * dt;
         } else {
           e.attackTimer -= dt;
           if (e.attackTimer <= 0) {
             e.attackTimer = e.isBoss ? 1.15 : 1.35;
+            e.attackAnimTimer = 0.18;
+            if (e.isHeroSprite) {
+              const targetHero = this.heroes[Math.floor(Math.random() * Math.max(1, this.heroes.length))];
+              this.effects.push({
+                id: `fx_${this.nextId++}`,
+                kind: 'line',
+                x: e.x - 14,
+                y: e.y - 4,
+                x2: targetHero ? targetHero.x + 10 : 132,
+                y2: targetHero ? targetHero.y - 4 : 350,
+                radius: 8,
+                color: e.color,
+                life: 0.18,
+                maxLife: 0.18,
+              });
+            }
             this.squadHp = Math.max(0, this.squadHp - e.atk);
             this.floatingTexts.push({
               id: `ft_${this.nextId++}`,
@@ -1588,6 +1661,8 @@ export class IdleEngine {
           floor: this.arenaFloor,
           rivalName: this.arenaRivalName,
           enemyElement: this.arenaElement,
+          rivalPower: this.arenaRivalPower,
+          rivalTeam: this.arenaRivalTeam,
         };
         sfx.playWaveClear();
         this.restoreStoryAfterArena(

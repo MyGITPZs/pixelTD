@@ -1,9 +1,12 @@
 import { BATTLE_PASS_TIERS, PREMIUM_BP_COST_GEMS } from '../config/battlepass';
+import { DAILY_LOGIN_REWARDS, getDailyLoginStatus } from '../config/dailyLogin';
+import { MAIL_ITEMS } from '../config/mail';
+import { rollRelicDrop } from '../config/relics';
 import { DOUBLE_TRAIT_CHANCE, rollRandomTrait } from '../config/traits';
 import { UNIT_CONFIGS, UNIT_MAP } from '../config/units';
-import { RELIC_SALVAGE_GEMS, RELIC_SALVAGE_TOKENS } from '../config/relics';
-import { ActiveBoosts, GameMode, OwnedRelic, OwnedUnit, PlayerProfile, Rarity, RelicSlot, TraitId } from '../types/game';
+import { ActiveBoosts, GameMode, OwnedUnit, PlayerProfile, Rarity, TraitId } from '../types/game';
 import { getCurrentUser } from './authStore';
+import { grantRelic } from './relicStore';
 
 const STORAGE_KEY = 'anime_pixel_defense_profile_v1';
 
@@ -249,12 +252,20 @@ export function normalizeProfile(parsed: Partial<PlayerProfile> | null | undefin
     pvpWins: parsed.pvpWins ?? 0,
     pvpRating: parsed.pvpRating ?? 1000,
     daily,
+    dailyLogin:
+      parsed.dailyLogin && typeof parsed.dailyLogin.lastClaimDate === 'string'
+        ? {
+            lastClaimDate: parsed.dailyLogin.lastClaimDate,
+            streak: Math.max(0, Number(parsed.dailyLogin.streak) || 0),
+          }
+        : undefined,
+    claimedMailIds: Array.isArray(parsed.claimedMailIds) ? parsed.claimedMailIds : [],
     dailyBoss:
       parsed.dailyBoss && parsed.dailyBoss.date === today
         ? parsed.dailyBoss
         : { date: today, attemptsUsed: 0, bestDamage: parsed.dailyBoss?.bestDamage ?? 0 },
     guild: parsed.guild,
-    relics: Array.isArray(parsed.relics) ? parsed.relics : [],
+    relics: Array.isArray(parsed.relics) ? parsed.relics.map((r) => ({ ...r, level: r.level ?? 1, locked: Boolean(r.locked) })) : [],
     equippedRelics: parsed.equippedRelics && typeof parsed.equippedRelics === 'object' ? parsed.equippedRelics : {},
     inventory,
     loadoutIds,
@@ -1255,47 +1266,133 @@ export function claimGuildCheckIn(profile: PlayerProfile): PlayerProfile | null 
 }
 
 
-// ── Relics / Equipment ────────────────────────────────────────────────────────
+// ── Relics / Equipment (modularized in ./relicStore) ────────────────────────
+export {
+  autoEquipBestRelics,
+  equipRelic,
+  grantRelic,
+  salvageRelic,
+  salvageRelicsByRarity,
+  toggleLockRelic,
+  unequipRelic,
+  upgradeRelic,
+} from './relicStore';
 
-export function grantRelic(profile: PlayerProfile, relic: OwnedRelic): PlayerProfile {
-  const relics = [...(profile.relics ?? []), relic];
-  return { ...profile, relics };
-}
+// ── Daily Login (7-Day Streak) ──────────────────────────────────────────────
+export function claimDailyLogin(
+  profile: PlayerProfile
+): { profile: PlayerProfile; day: number; gems: number; tokens: number; relicName?: string } | null {
+  const status = getDailyLoginStatus(profile.dailyLogin);
+  if (!status.canClaim) return null;
+  const reward = DAILY_LOGIN_REWARDS.find((r) => r.day === status.nextDay) ?? DAILY_LOGIN_REWARDS[0];
 
-export function equipRelic(profile: PlayerProfile, uid: string): PlayerProfile {
-  const relic = (profile.relics ?? []).find((r) => r.uid === uid);
-  if (!relic) return profile;
-  const equippedRelics = { ...(profile.equippedRelics ?? {}), [relic.slot]: uid };
-  return { ...profile, equippedRelics };
-}
-
-export function unequipRelic(profile: PlayerProfile, slot: RelicSlot): PlayerProfile {
-  const equippedRelics = { ...(profile.equippedRelics ?? {}) };
-  delete equippedRelics[slot];
-  return { ...profile, equippedRelics };
-}
-
-export function salvageRelic(
-  profile: PlayerProfile,
-  uid: string
-): { profile: PlayerProfile; gemsEarned: number; tokensEarned: number } | null {
-  const relics = profile.relics ?? [];
-  const target = relics.find((r) => r.uid === uid);
-  if (!target) return null;
-
-  const equipped = profile.equippedRelics ?? {};
-  if (equipped[target.slot] === uid) return null;
-
-  const gemsEarned = RELIC_SALVAGE_GEMS[target.rarity];
-  const tokensEarned = RELIC_SALVAGE_TOKENS[target.rarity];
-  return {
-    profile: {
-      ...profile,
-      gems: profile.gems + gemsEarned,
-      traitTokens: profile.traitTokens + tokensEarned,
-      relics: relics.filter((r) => r.uid !== uid),
+  let nextProfile: PlayerProfile = {
+    ...profile,
+    gems: profile.gems + reward.gems,
+    traitTokens: profile.traitTokens + reward.tokens,
+    dailyLogin: {
+      lastClaimDate: status.today,
+      streak: reward.day,
     },
-    gemsEarned,
-    tokensEarned,
   };
+
+  let relicName: string | undefined;
+  if (reward.relicDrop) {
+    const relic = rollRelicDrop('daily_boss', 2);
+    nextProfile = grantRelic(nextProfile, relic);
+    relicName = relic.name;
+  } else {
+    saveProfile(nextProfile);
+  }
+
+  return { profile: nextProfile, day: reward.day, gems: reward.gems, tokens: reward.tokens, relicName };
+}
+
+// ── Mailbox / Compensation ──────────────────────────────────────────────────
+export function claimMailItem(
+  profile: PlayerProfile,
+  mailId: string
+): { profile: PlayerProfile; gems: number; tokens: number; relicName?: string } | null {
+  const mail = MAIL_ITEMS.find((m) => m.id === mailId);
+  if (!mail) return null;
+  const claimed = profile.claimedMailIds ?? [];
+  if (claimed.includes(mailId)) return null;
+
+  let nextProfile: PlayerProfile = {
+    ...profile,
+    gems: profile.gems + mail.gems,
+    traitTokens: profile.traitTokens + mail.tokens,
+    claimedMailIds: [...claimed, mailId],
+  };
+
+  let relicName: string | undefined;
+  if (mail.relicDrop) {
+    const relic = rollRelicDrop('daily_boss', 2);
+    nextProfile = grantRelic(nextProfile, relic);
+    relicName = relic.name;
+  } else {
+    saveProfile(nextProfile);
+  }
+
+  return { profile: nextProfile, gems: mail.gems, tokens: mail.tokens, relicName };
+}
+
+// ── Guild Shop ──────────────────────────────────────────────────────────────
+export interface GuildShopItemDef {
+  id: 'guild_relic_box' | 'guild_tokens_5' | 'guild_tokens_15';
+  name: string;
+  description: string;
+  costGems: number;
+  minGuildLevel: number;
+}
+
+export const GUILD_SHOP_ITEMS: GuildShopItemDef[] = [
+  {
+    id: 'guild_relic_box',
+    name: '🛡️ กล่องสุ่ม Relic กิลด์',
+    description: 'สุ่มอุปกรณ์ 1 ชิ้น (ระดับ Rare ขึ้นไปตามเลเวลกิลด์)',
+    costGems: 180,
+    minGuildLevel: 1,
+  },
+  {
+    id: 'guild_tokens_5',
+    name: '🎟️ Trait Tokens x5',
+    description: 'ซื้อโทเคนรีโรลสุดคุ้มสำหรับสมาชิกกิลด์',
+    costGems: 120,
+    minGuildLevel: 1,
+  },
+  {
+    id: 'guild_tokens_15',
+    name: '🎟️ Trait Tokens x15',
+    description: 'แพ็กใหญ่ราคาพิเศษ (ต้องมีกิลด์ Lv.2+)',
+    costGems: 320,
+    minGuildLevel: 2,
+  },
+];
+
+export function buyGuildShopItem(
+  profile: PlayerProfile,
+  itemId: GuildShopItemDef['id'],
+  effectiveGuildLevel = 1
+): { profile: PlayerProfile; label: string } | null {
+  const item = GUILD_SHOP_ITEMS.find((i) => i.id === itemId);
+  if (!item) return null;
+  const gLevel = Math.max(effectiveGuildLevel, profile.guild?.level ?? 1);
+  if (gLevel < item.minGuildLevel || profile.gems < item.costGems) return null;
+
+  let nextProfile: PlayerProfile = {
+    ...profile,
+    gems: profile.gems - item.costGems,
+  };
+
+  if (itemId === 'guild_relic_box') {
+    const relic = rollRelicDrop('daily_boss', Math.min(4, 1 + Math.floor(gLevel / 2)));
+    nextProfile = grantRelic(nextProfile, relic);
+    return { profile: nextProfile, label: `ได้รับ Relic: ${relic.name} (${relic.rarity})` };
+  }
+
+  const tokens = itemId === 'guild_tokens_15' ? 15 : 5;
+  nextProfile.traitTokens += tokens;
+  saveProfile(nextProfile);
+  return { profile: nextProfile, label: `ได้รับ Trait Tokens +${tokens}` };
 }

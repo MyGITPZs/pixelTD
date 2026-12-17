@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
 import { sfx } from '../../audio/sfx';
+import { getDailyBossReward, getEndlessReward } from '../../config/rewards';
 import { getUnitStatsAtLevel, UNIT_MAP } from '../../config/units';
 import {
   CloudGuildMemberRow,
@@ -11,7 +12,7 @@ import {
   joinCloudGuild,
   leaveCloudGuild,
 } from '../../store/cloudStore';
-import { DAILY_BOSS_MAX_ATTEMPTS } from '../../store/playerStore';
+import { DAILY_BOSS_MAX_ATTEMPTS, GUILD_SHOP_ITEMS } from '../../store/playerStore';
 import { OwnedUnit, PlayerProfile } from '../../types/game';
 
 interface EventsTabProps {
@@ -22,6 +23,10 @@ interface EventsTabProps {
   onStartEndlessFloor: (floor: number) => void;
   onCreateOrRenameGuild: (name: string, guildId?: string) => void;
   onGuildCheckIn: () => void;
+  onBuyGuildShopItem: (
+    itemId: 'guild_relic_box' | 'guild_tokens_5' | 'guild_tokens_15',
+    guildLevel: number
+  ) => { label: string } | null;
 }
 
 export function EventsTab({
@@ -32,6 +37,7 @@ export function EventsTab({
   onStartEndlessFloor,
   onCreateOrRenameGuild,
   onGuildCheckIn,
+  onBuyGuildShopItem,
 }: EventsTabProps) {
   const [guildNameInput, setGuildNameInput] = useState('');
   const [eventLog, setEventLog] = useState<string | null>(null);
@@ -88,10 +94,19 @@ export function EventsTab({
   const bestFloor = profile.bestInfiniteWave ?? 0;
   const currentFloor = Math.max(1, endlessFloorInput);
   const reqPower = Math.round(280 * Math.pow(1.22, currentFloor - 1));
+  const endlessReward = getEndlessReward(currentFloor);
   const displayGuildLevel = myCloudGuild?.guild.level ?? guild.level;
   const displayGuildXp = myCloudGuild?.guild.xp ?? guild.xp;
   const displayGuildName = myCloudGuild?.guild.name ?? guild.name;
   const guildNextXp = displayGuildLevel * 120;
+  const guildGemBonusPct = displayGuildName ? Math.min(50, Math.max(0, displayGuildLevel - 1) * 5) : 0;
+
+  const bossTiers = [
+    { label: 'Tier 1', dmg: 1000, desc: '< 8,000' },
+    { label: 'Tier 2', dmg: 8000, desc: '8,000+' },
+    { label: 'Tier 3', dmg: 20000, desc: '20,000+' },
+    { label: 'Tier 4', dmg: 50000, desc: '50,000+' },
+  ];
 
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: '12px', overflowY: 'auto' }}>
@@ -132,6 +147,33 @@ export function EventsTab({
             สู้จริงบนสนาม <strong>25 วินาที</strong> ยิ่งทำดาเมจเยอะยิ่งได้ Gems + Tokens + <strong>โอกาสดรอป Relic!</strong><br />
             ดาเมจสูงสุดวันนี้: <strong style={{ color: '#ffce60' }}>{(dailyBoss.date === today ? dailyBoss.bestDamage : 0).toLocaleString()}</strong>
           </div>
+
+          {/* Daily Boss Tier Reward Table */}
+          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(4, 1fr)', gap: '4px', fontSize: '9px' }}>
+            {bossTiers.map((t) => {
+              const r = getDailyBossReward(t.dmg);
+              const bestToday = dailyBoss.date === today ? dailyBoss.bestDamage : 0;
+              const reached = bestToday >= t.dmg;
+              return (
+                <div
+                  key={t.label}
+                  style={{
+                    background: reached ? 'rgba(88,214,141,0.16)' : '#161320',
+                    border: `1px solid ${reached ? '#58d68d' : '#4a2b35'}`,
+                    padding: '4px',
+                    textAlign: 'center',
+                    borderRadius: '4px',
+                  }}
+                >
+                  <div style={{ fontWeight: 800, color: reached ? '#58d68d' : '#ffce60' }}>{t.label}</div>
+                  <div style={{ color: 'var(--muted)' }}>{t.desc}</div>
+                  <div style={{ color: '#7df9ff', fontWeight: 700 }}>{r.gems}💎</div>
+                  <div style={{ color: '#c77dff' }}>{r.tokens}T</div>
+                </div>
+              );
+            })}
+          </div>
+
           <button
             className="pixel-btn"
             disabled={attemptsLeft <= 0 || equipped.length === 0}
@@ -164,9 +206,14 @@ export function EventsTab({
           </div>
           <div style={{ fontSize: '11px', color: '#d0cae8', lineHeight: 1.5 }}>
             พลังทีม ~<strong>{teamPower.toLocaleString()}</strong> • แนะนำชั้น {currentFloor}: ~{reqPower.toLocaleString()} PWR<br />
-            เคลียร์ได้: +{60 + currentFloor * 15}💎 +{currentFloor % 5 === 0 ? 5 : 2}T + <strong>ลุ้น Relic!</strong>
+            เคลียร์ได้: +{endlessReward.gems}💎 +{endlessReward.tokens}T + <strong>{endlessReward.guaranteedDrop ? 'การันตี Relic!' : `ลุ้น Relic ${Math.round(endlessReward.dropChance * 100)}%`}</strong>
+            {guildGemBonusPct > 0 && (
+              <span style={{ color: '#58d68d', display: 'block', marginTop: '2px' }}>
+                🛡️ โบนัสกิลด์ Lv.{displayGuildLevel}: Gems +{guildGemBonusPct}%
+              </span>
+            )}
           </div>
-          <div style={{ display: 'flex', gap: '6px' }}>
+          <div style={{ display: 'flex', gap: '6px', marginTop: 'auto' }}>
             <input
               type="number"
               min={1}
@@ -222,6 +269,9 @@ export function EventsTab({
             <div style={{ fontSize: '11px', color: '#d0cae8', marginTop: '2px' }}>
               Level <strong style={{ color: '#58d68d' }}>{displayGuildLevel}</strong> • XP: {displayGuildXp}/{guildNextXp}
               {myCloudGuild && ` • สมาชิก ${myCloudGuild.guild.member_count} คน`}
+              <span style={{ marginLeft: '6px', color: '#7df9ff', fontWeight: 700 }}>
+                • โบนัส: +{guildGemBonusPct}% Gems (Daily Boss & Endless)
+              </span>
             </div>
           </div>
 
@@ -260,6 +310,60 @@ export function EventsTab({
                 ออกกิลด์
               </button>
             )}
+          </div>
+        </div>
+
+        {/* Guild Shop */}
+        <div style={{ background: '#1b152b', border: '1px solid #483a6e', padding: '8px', borderRadius: '6px' }}>
+          <div style={{ fontSize: '11px', fontWeight: 800, color: '#ffce60', marginBottom: '6px' }}>
+            🏪 ร้านค้ากิลด์ (Guild Shop)
+          </div>
+          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(175px, 1fr))', gap: '6px' }}>
+            {GUILD_SHOP_ITEMS.map((item) => {
+              const locked = displayGuildLevel < item.minGuildLevel;
+              const canBuy = !locked && profile.gems >= item.costGems && Boolean(displayGuildName);
+              return (
+                <div
+                  key={item.id}
+                  style={{
+                    background: '#161320',
+                    border: `1px solid ${canBuy ? '#58d68d' : '#3a3452'}`,
+                    padding: '8px',
+                    borderRadius: '6px',
+                    display: 'flex',
+                    flexDirection: 'column',
+                    gap: '4px',
+                    opacity: locked || !displayGuildName ? 0.65 : 1,
+                  }}
+                >
+                  <div style={{ fontSize: '11px', fontWeight: 800, color: '#fff' }}>{item.name}</div>
+                  <div style={{ fontSize: '10px', color: 'var(--muted)', flex: 1 }}>{item.description}</div>
+                  <button
+                    className="pixel-btn"
+                    disabled={!canBuy}
+                    style={{
+                      background: canBuy ? '#38aa54' : '#3a3452',
+                      padding: '4px 8px',
+                      fontSize: '10px',
+                      marginTop: '2px',
+                    }}
+                    onClick={() => {
+                      const res = onBuyGuildShopItem(item.id, displayGuildLevel);
+                      if (res) {
+                        sfx.playUpgrade();
+                        setEventLog(`🏪 ซื้อสำเร็จ: ${res.label}`);
+                      }
+                    }}
+                  >
+                    {!displayGuildName
+                      ? 'ต้องมีกิลด์ก่อน'
+                      : locked
+                        ? `ปลดล็อก Lv.${item.minGuildLevel}`
+                        : `ซื้อ (${item.costGems}💎)`}
+                  </button>
+                </div>
+              );
+            })}
           </div>
         </div>
 

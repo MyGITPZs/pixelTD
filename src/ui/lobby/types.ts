@@ -1,5 +1,14 @@
+import type { PvpRivalUnit } from '../../engine/IdleEngine';
 import { BannerType, InstantRerollResult, SummonCount } from '../../store/playerStore';
-import { ActiveBoosts, ElementType, OwnedUnit, PlayerProfile, Rarity, RelicSlot } from '../../types/game';
+import {
+  ActiveBoosts,
+  ElementType,
+  OwnedUnit,
+  PlayerProfile,
+  Rarity,
+  RelicRarity,
+  RelicSlot,
+} from '../../types/game';
 
 export const RARITY_ORDER: Record<Rarity, number> = {
   Secret: 0,
@@ -48,7 +57,11 @@ export interface LobbyModalProps {
   onSellUnits: (uids: string[]) => { gemsEarned: number; soldCount: number } | null;
   onEquipRelic: (uid: string) => void;
   onUnequipRelic: (slot: RelicSlot) => void;
+  onToggleLockRelic: (uid: string) => void;
+  onUpgradeRelic: (uid: string) => { newLevel: number } | null;
+  onAutoEquipRelics: () => void;
   onSalvageRelic: (uid: string) => { gemsEarned: number; tokensEarned: number } | null;
+  onSalvageRelicsBulk: (maxRarity: RelicRarity) => { count: number; gemsEarned: number; tokensEarned: number } | null;
   onClaimMission: (missionId: string) => void;
   onClaimAchievement: (achievementId: string) => void;
   onClaimIndexReward: (rewardId: string) => void;
@@ -62,9 +75,16 @@ export interface LobbyModalProps {
   onBuyBpXp: (xpAmount: number, costGems: number) => void;
   onStartDailyBoss: () => void;
   onStartEndlessFloor: (floor: number) => void;
-  onStartPvpBattle: (rivalName: string, rivalPower: number, enemyElement: ElementType) => void;
+  onStartPvpBattle: (
+    rivalName: string,
+    rivalPower: number,
+    enemyElement: ElementType,
+    rivalTeam?: PvpRivalUnit[]
+  ) => void;
   onCreateOrRenameGuild: (name: string, guildId?: string) => void;
   onGuildCheckIn: () => void;
+  onBuyGuildShopItem: (itemId: 'guild_relic_box' | 'guild_tokens_5' | 'guild_tokens_15', guildLevel: number) => { label: string } | null;
+  onClaimDailyLogin: () => { day: number; gems: number; tokens: number; relicName?: string } | null;
   onClaimBpTier: (tier: number, isPremium?: boolean) => void;
   onClaimAllBp: () => void;
   onRedeemCode: (code: string) => { message: string; ok: boolean };

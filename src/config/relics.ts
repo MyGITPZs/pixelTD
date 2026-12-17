@@ -1,5 +1,7 @@
 import { OwnedRelic, RelicBonuses, RelicRarity, RelicSlot } from '../types/game';
 
+export const MAX_RELIC_LEVEL = 10;
+
 export const RELIC_SLOTS: { id: RelicSlot; label: string; icon: string }[] = [
   { id: 'weapon', label: 'อาวุธ (Weapon)', icon: '⚔️' },
   { id: 'armor', label: 'เกราะ (Armor)', icon: '🛡️' },
@@ -52,6 +54,36 @@ export const RELIC_SALVAGE_TOKENS: Record<RelicRarity, number> = {
   Secret: 20,
 };
 
+export function getRelicLevelMult(level = 1): number {
+  const safeLv = Math.max(1, Math.min(MAX_RELIC_LEVEL, Math.floor(level)));
+  return 1 + (safeLv - 1) * 0.15;
+}
+
+export function getRelicUpgradeCost(relic: OwnedRelic): { gems: number; tokens: number } {
+  const lv = Math.max(1, relic.level ?? 1);
+  const mult = RARITY_MULT[relic.rarity];
+  return {
+    gems: Math.round(45 * lv * mult),
+    tokens: Math.max(1, Math.floor(lv * 0.8 + (RELIC_RARITY_ORDER[relic.rarity] <= 1 ? 1 : 0))),
+  };
+}
+
+export function getRelicEffectiveStats(relic: OwnedRelic): RelicBonuses {
+  const lvMult = getRelicLevelMult(relic.level);
+  return {
+    atkPct: Math.round((relic.atkPct ?? 0) * lvMult),
+    hpPct: Math.round((relic.hpPct ?? 0) * lvMult),
+    spdPct: Math.round((relic.spdPct ?? 0) * lvMult),
+    critPct: Number(((relic.critPct ?? 0) * lvMult).toFixed(1)),
+    goldPct: Math.round((relic.goldPct ?? 0) * lvMult),
+  };
+}
+
+export function getRelicPowerScore(relic: OwnedRelic): number {
+  const st = getRelicEffectiveStats(relic);
+  return st.atkPct * 3.0 + st.hpPct * 1.4 + st.spdPct * 2.5 + st.critPct * 4.5 + st.goldPct * 1.2;
+}
+
 export function rollRelicDrop(source: 'daily_boss' | 'endless', tierHint = 1): OwnedRelic {
   const slots: RelicSlot[] = ['weapon', 'armor', 'artifact'];
   const slot = slots[Math.floor(Math.random() * slots.length)];
@@ -80,6 +112,7 @@ export function rollRelicDrop(source: 'daily_boss' | 'endless', tierHint = 1): O
     slot,
     rarity,
     level: 1,
+    locked: false,
     atkPct: 0,
     hpPct: 0,
     spdPct: 0,
@@ -113,11 +146,12 @@ export function computeRelicBonuses(
     if (!uid) continue;
     const rel = map.get(uid);
     if (!rel) continue;
-    out.atkPct += rel.atkPct ?? 0;
-    out.hpPct += rel.hpPct ?? 0;
-    out.spdPct += rel.spdPct ?? 0;
-    out.critPct += rel.critPct ?? 0;
-    out.goldPct += rel.goldPct ?? 0;
+    const st = getRelicEffectiveStats(rel);
+    out.atkPct += st.atkPct;
+    out.hpPct += st.hpPct;
+    out.spdPct += st.spdPct;
+    out.critPct = Number((out.critPct + st.critPct).toFixed(1));
+    out.goldPct += st.goldPct;
   }
   return out;
 }

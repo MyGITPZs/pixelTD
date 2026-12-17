@@ -1,17 +1,26 @@
 import { useEffect, useState } from 'react';
 import { sfx } from '../../audio/sfx';
 import { ELEMENT_COLORS, getElementMultiplier } from '../../config/elements';
+import { getPvpReward } from '../../config/rewards';
 import { getUnitStatsAtLevel, UNIT_CONFIGS, UNIT_MAP } from '../../config/units';
+import type { PvpRivalUnit } from '../../engine/IdleEngine';
 import { CloudLeaderboardRow, fetchGlobalLeaderboard } from '../../store/cloudStore';
 import { ElementType, OwnedUnit, PlayerProfile } from '../../types/game';
 
 interface PvpTabProps {
   profile: PlayerProfile;
-  onStartPvpBattle: (rivalName: string, rivalPower: number, enemyElement: ElementType) => void;
+  onStartPvpBattle: (
+    rivalName: string,
+    rivalPower: number,
+    enemyElement: ElementType,
+    rivalTeam?: PvpRivalUnit[]
+  ) => void;
 }
 
 export function PvpTab({ profile, onStartPvpBattle }: PvpTabProps) {
   const [globalLeaderboard, setGlobalLeaderboard] = useState<CloudLeaderboardRow[]>([]);
+  const winReward = getPvpReward(true);
+  const lossReward = getPvpReward(false);
 
   useEffect(() => {
     void fetchGlobalLeaderboard().then(setGlobalLeaderboard);
@@ -34,13 +43,22 @@ export function PvpTab({ profile, onStartPvpBattle }: PvpTabProps) {
       return sum + Math.round(dps);
     }, 0);
 
-    const rivalPool = UNIT_CONFIGS.filter((u) => u.role === 'DPS');
-    const picked = rivalPool[Math.floor(Math.random() * rivalPool.length)];
-    const rivalName = picked?.name ?? 'Shadow Rival';
+    const rivalPool = UNIT_CONFIGS.filter((u) => u.role === 'DPS' && u.id !== 'businessman');
+    const shuffled = [...rivalPool].sort(() => Math.random() - 0.5);
+    const rivalTeam: PvpRivalUnit[] = shuffled.slice(0, 4).map((cfg) => ({
+      configId: cfg.id,
+      shiny: Math.random() < 0.22,
+      evolved: Math.random() < 0.25,
+    }));
+
+    const cloudRival = globalLeaderboard.length > 0
+      ? globalLeaderboard[Math.floor(Math.random() * globalLeaderboard.length)]?.username
+      : undefined;
+    const rivalName = cloudRival ?? shuffled[0]?.name ?? 'Shadow Rival';
     const rivalPower = Math.max(180, Math.round(yourPower * (0.78 + Math.random() * 0.42)));
 
     sfx.playPlace();
-    onStartPvpBattle(rivalName, rivalPower, enemyElement);
+    onStartPvpBattle(rivalName, rivalPower, enemyElement, rivalTeam);
   };
 
   return (
@@ -59,7 +77,7 @@ export function PvpTab({ profile, onStartPvpBattle }: PvpTabProps) {
       >
         <div>
           <div style={{ fontSize: '18px', fontWeight: 900, color: '#ffce60' }}>
-            PVP ARENA 1V1 (สู้จริงบนสนาม)
+            PVP ARENA 1V1 (ทีม 4v4 บนสนามจริง)
           </div>
           <div style={{ fontSize: '12px', color: '#d0cae8', marginTop: '3px' }}>
             Rating: <strong style={{ color: '#7df9ff' }}>{profile.pvpRating}</strong> • Wins:{' '}
@@ -74,7 +92,7 @@ export function PvpTab({ profile, onStartPvpBattle }: PvpTabProps) {
           style={{ background: '#38aa54', padding: '10px 16px', fontSize: '13px' }}
           onClick={handleFindAndFight}
         >
-          ⚔️ สู้ 1V1 บนสนามจริง
+          ⚔️ สู้ 4V4 บนสนามจริง
         </button>
       </div>
 
@@ -87,7 +105,9 @@ export function PvpTab({ profile, onStartPvpBattle }: PvpTabProps) {
           color: '#d0cae8',
         }}
       >
-        กดค้นหาคู่ต่อสู้เพื่อเข้าสู่สนามประลองจริง (30 วินาที) • ชนะรับ <strong style={{ color: '#7df9ff' }}>+45💎</strong> &amp; +25 Rating • แพ้รับ +15💎 &amp; -12 Rating
+        กดค้นหาคู่ต่อสู้เพื่อเข้าสู้กับทีม 4 ตัวละครบนสนามจริง (30 วินาที) • ชนะรับ{' '}
+        <strong style={{ color: '#7df9ff' }}>+{winReward.gems}💎</strong> &amp; +{winReward.ratingDelta} Rating • แพ้รับ{' '}
+        +{lossReward.gems}💎 &amp; {lossReward.ratingDelta} Rating
       </div>
 
       {/* Leaderboards */}
@@ -143,7 +163,7 @@ export function PvpTab({ profile, onStartPvpBattle }: PvpTabProps) {
       </div>
 
       <div style={{ fontSize: '10px', color: ELEMENT_COLORS.Fire }}>
-        *ชนะ/แพ้จะคำนวณจากพลังทีม ธาตุแพ้ทาง และสกิลจริงระหว่างต่อสู้บน Canvas
+        *ชนะ/แพ้คำนวณจากพลังทีม 4v4 ธาตุแพ้ทาง และสกิลจริงระหว่างต่อสู้บน Canvas
       </div>
     </div>
   );

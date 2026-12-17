@@ -200,3 +200,16 @@ export function getCachedSprite(url: string): HTMLImageElement | null {
   }
   return img.complete && img.naturalWidth > 0 ? img : null;
 }
+
+export function preloadGameSprites(
+  units: Array<{ configId: string; shiny?: boolean; evolved?: boolean }>,
+  enemyIds: string[]
+): void {
+  if (typeof window === 'undefined') return;
+  for (const u of units) {
+    getCachedSprite(getUnitSpriteUrl(u.configId, Boolean(u.shiny), Boolean(u.evolved)));
+  }
+  for (const enemyId of enemyIds) {
+    getCachedSprite(getEnemySpriteUrl(enemyId));
+  }
+}

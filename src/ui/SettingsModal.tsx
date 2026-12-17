@@ -200,11 +200,39 @@ export function SettingsModal({
           )}
         </div>
 
-        {/* PWA Hint */}
-        <div style={{ fontSize: '10px', color: 'var(--muted)', lineHeight: 1.5, background: '#161224', padding: '8px 10px', borderRadius: '6px', border: '1px solid #3a3452' }}>
-          📱 <strong style={{ color: '#fff' }}>ติดตั้งลงหน้าจอมือถือ (PWA):</strong><br />
-          • iOS Safari: กดปุ่มแชร์ (Share) → <em>Add to Home Screen</em><br />
-          • Android Chrome: กดเมนู ⋮ → <em>Install app / Add to Home screen</em>
+        {/* PWA Hint & Update */}
+        <div style={{ fontSize: '10px', color: 'var(--muted)', lineHeight: 1.5, background: '#161224', padding: '8px 10px', borderRadius: '6px', border: '1px solid #3a3452', display: 'flex', flexDirection: 'column', gap: '8px' }}>
+          <div>
+            📱 <strong style={{ color: '#fff' }}>ติดตั้งลงหน้าจอมือถือ (PWA):</strong><br />
+            • iOS Safari: กดปุ่มแชร์ (Share) → <em>Add to Home Screen</em><br />
+            • Android Chrome: กดเมนู ⋮ → <em>Install app / Add to Home screen</em>
+          </div>
+          <button
+            className="pixel-btn"
+            style={{ background: '#3a3452', padding: '6px 10px', fontSize: '11px', width: '100%' }}
+            onClick={async () => {
+              try {
+                if ('serviceWorker' in navigator) {
+                  const regs = await navigator.serviceWorker.getRegistrations();
+                  for (const reg of regs) {
+                    reg.waiting?.postMessage({ type: 'SKIP_WAITING' });
+                    await reg.update().catch(() => undefined);
+                    await reg.unregister().catch(() => undefined);
+                  }
+                }
+                if ('caches' in window) {
+                  const keys = await caches.keys();
+                  await Promise.all(keys.map((k) => caches.delete(k)));
+                }
+                setFeedback('ล้างแคชเรียบร้อย! กำลังโหลดเวอร์ชันล่าสุด...');
+                setTimeout(() => window.location.reload(), 450);
+              } catch {
+                window.location.reload();
+              }
+            }}
+          >
+            🔄 ล้างแคช / เช็กอัปเดตเกม (SW v2)
+          </button>
         </div>
       </div>
     </div>

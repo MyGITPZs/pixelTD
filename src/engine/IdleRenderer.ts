@@ -281,12 +281,24 @@ export function renderIdleGame(ctx: CanvasRenderingContext2D, engine: IdleEngine
     ctx.ellipse(enemy.x, enemy.y + (enemy.isBoss ? 26 : 16), enemy.radius * 0.9, 7, 0, 0, Math.PI * 2);
     ctx.fill();
 
-    const img = getCachedSprite(getEnemySpriteUrl(enemy.configId));
+    const img = getCachedSprite(
+      enemy.isHeroSprite
+        ? getUnitSpriteUrl(enemy.configId, Boolean(enemy.shiny), Boolean(enemy.evolved))
+        : getEnemySpriteUrl(enemy.configId)
+    );
+    if (enemy.isHeroSprite && (enemy.shiny || enemy.evolved)) {
+      ctx.strokeStyle = enemy.evolved ? '#ff3b8b' : '#7df9ff';
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      ctx.ellipse(enemy.x, enemy.y + 17, 19, 7, 0, 0, Math.PI * 2);
+      ctx.stroke();
+    }
     if (img) {
-      const targetH = enemy.isBoss ? 78 : 44;
+      const targetH = enemy.isHeroSprite ? (enemy.evolved ? 54 : 48) : enemy.isBoss ? 78 : 44;
       const targetW = Math.round((img.naturalWidth / img.naturalHeight) * targetH);
+      const lungeOffset = enemy.attackAnimTimer && enemy.attackAnimTimer > 0 ? -10 : 0;
       ctx.save();
-      ctx.translate(enemy.x, enemy.y - 4);
+      ctx.translate(enemy.x + lungeOffset, enemy.y - 4);
       ctx.scale(-1, 1); // Face left toward player squad
       if (enemy.hitFlashTimer > 0) ctx.globalAlpha = 0.55;
       ctx.drawImage(img, -targetW / 2, -targetH / 2, targetW, targetH);

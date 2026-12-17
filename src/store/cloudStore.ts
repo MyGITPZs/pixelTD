@@ -156,15 +156,21 @@ export async function saveCloudProfile(
   userId: string,
   username: string,
   profile: PlayerProfile
-): Promise<void> {
+): Promise<boolean> {
   const lvl = getPlayerLevel(profile.xp).level;
   const now = new Date().toISOString();
+  let ok = true;
 
-  const { data: existing } = await supabase
+  const { data: existing, error: selErr } = await supabase
     .from('player_profiles')
     .select('id')
     .eq('id', userId)
     .maybeSingle();
+
+  if (selErr) {
+    console.error('Cloud profile lookup failed:', selErr.message);
+    return false;
+  }
 
   if (existing) {
     const { error } = await supabase
@@ -175,7 +181,10 @@ export async function saveCloudProfile(
         updated_at: now,
       })
       .eq('id', userId);
-    if (error) console.error('Cloud profile update failed:', error.message);
+    if (error) {
+      console.error('Cloud profile update failed:', error.message);
+      ok = false;
+    }
   } else {
     const { error } = await supabase.from('player_profiles').insert({
       id: userId,
@@ -184,10 +193,13 @@ export async function saveCloudProfile(
       profile_data: profile,
       updated_at: now,
     });
-    if (error) console.error('Cloud profile insert failed:', error.message);
+    if (error) {
+      console.error('Cloud profile insert failed:', error.message);
+      ok = false;
+    }
   }
 
-  await supabase.from('leaderboard_entries').upsert(
+  const { error: lbErr } = await supabase.from('leaderboard_entries').upsert(
     {
       user_id: userId,
       username,
@@ -199,6 +211,10 @@ export async function saveCloudProfile(
     },
     { onConflict: 'user_id' }
   );
+  if (lbErr) {
+    console.warn('Leaderboard upsert warning:', lbErr.message);
+  }
+  return ok;
 }
 
 export async function fetchGlobalLeaderboard(): Promise<CloudLeaderboardRow[]> {

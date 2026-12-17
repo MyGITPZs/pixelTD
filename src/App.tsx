@@ -2,9 +2,11 @@ import { lazy, Suspense, useEffect, useMemo, useRef, useState } from 'react';
 import { sfx } from './audio/sfx';
 import { MAPS, MAP_BY_ID } from './config/maps';
 import { computeRelicBonuses, rollRelicDrop } from './config/relics';
-import { getUnitSpriteUrl } from './config/sprites';
+import { getDailyBossReward, getEndlessReward, getPvpReward } from './config/rewards';
+import { getUnreadMailCount } from './config/mail';
+import { getUnitSpriteUrl, preloadGameSprites } from './config/sprites';
 import { UNIT_MAP } from './config/units';
-import { ArenaResultEvent, IdleEngine, IdleHudSnapshot, IdleUpgrades, MAX_CRIT_LEVEL, UpgradeBulkMode } from './engine/IdleEngine';
+import { ArenaResultEvent, IdleEngine, IdleHudSnapshot, IdleUpgrades, MAX_CRIT_LEVEL, PvpRivalUnit, UpgradeBulkMode } from './engine/IdleEngine';
 import { renderIdleGame } from './engine/IdleRenderer';
 import { AuthAccount, getCurrentUser, logoutAccount } from './store/authStore';
 import {
@@ -16,14 +18,17 @@ import {
 import {
   buyBattlePassXp,
   buyBoost,
+  buyGuildShopItem,
   buyPremiumBattlePass,
   buyShopTokens,
   claimAchievement,
   claimAllBattlePassTiers,
   claimBattlePassTier,
+  claimDailyLogin,
   claimDailyMission,
   claimGuildCheckIn,
   claimIndexReward,
+  claimMailItem,
   createOrRenameGuild,
   deleteTeamPreset,
   equipRelic,
@@ -41,7 +46,11 @@ import {
   recordPvpMatch,
   redeemPromoCode,
   rerollUnitTrait,
+  autoEquipBestRelics,
   salvageRelic,
+  salvageRelicsByRarity,
+  toggleLockRelic,
+  upgradeRelic,
   saveProfile,
   saveTeamPreset,
   sellUnits,
@@ -54,11 +63,14 @@ import {
 } from './store/playerStore';
 import { OwnedUnit, PlayerProfile } from './types/game';
 import { AuthScreen } from './ui/AuthScreen';
+import type { ArenaResultSummary } from './ui/ArenaResultModal';
 import type { LobbyTab } from './ui/LobbyModal';
 
 const AdminModal = lazy(() => import('./ui/AdminModal').then((m) => ({ default: m.AdminModal })));
 const LobbyModal = lazy(() => import('./ui/LobbyModal').then((m) => ({ default: m.LobbyModal })));
 const SettingsModal = lazy(() => import('./ui/SettingsModal').then((m) => ({ default: m.SettingsModal })));
+const ArenaResultModal = lazy(() => import('./ui/ArenaResultModal').then((m) => ({ default: m.ArenaResultModal })));
+const MailModal = lazy(() => import('./ui/MailModal').then((m) => ({ default: m.MailModal })));
 import { formatCompactNumber } from './utils/format';
 
 type BottomTab = 'upgrade' | 'team' | 'dungeon' | 'summon' | 'lobby';
@@ -129,6 +141,8 @@ export default function App() {
   const [lobbyTab, setLobbyTab] = useState<LobbyTab>('gacha');
   const [showAdmin, setShowAdmin] = useState(false);
   const [showSettings, setShowSettings] = useState(false);
+  const [showMail, setShowMail] = useState(false);
+  const [cloudSyncStatus, setCloudSyncStatus] = useState<'idle' | 'saving' | 'saved' | 'error'>('idle');
   const [volume, setVolume] = useState<number>(() => {
     const raw = localStorage.getItem('pixel_def_volume');
     const num = raw !== null ? Number(raw) : 0.7;
@@ -137,6 +151,8 @@ export default function App() {
   const [muted, setMuted] = useState<boolean>(() => localStorage.getItem('pixel_def_muted') === '1');
   const [reducedEffects, setReducedEffects] = useState<boolean>(() => localStorage.getItem('pixel_def_reduced_fx') === '1');
   const [arenaToast, setArenaToast] = useState<string | null>(null);
+  const [arenaResult, setArenaResult] = useState<ArenaResultSummary | null>(null);
+  const lastPvpRef = useRef<{ rivalName: string; rivalPower: number; enemyElement: ArenaResultEvent['enemyElement']; rivalTeam?: PvpRivalUnit[] } | null>(null);
   const toastTimerRef = useRef<number | null>(null);
 
   const showArenaToast = (msg: string) => {
@@ -158,6 +174,12 @@ export default function App() {
   }, [profile]);
 
   const claimCounts = useMemo(() => getClaimableCounts(profile), [profile]);
+  const unreadMailCount = useMemo(() => getUnreadMailCount(profile.claimedMailIds), [profile.claimedMailIds]);
+
+  // Preload equipped hero & stage-1 enemy sprites
+  useEffect(() => {
+    preloadGameSprites(equippedUnits, ['slime', 'goblin', 'wolf', 'boss']);
+  }, [equippedUnits]);
 
   // Restore Supabase Cloud session
   useEffect(() => {
@@ -170,6 +192,7 @@ export default function App() {
       if (!active) return;
       if (cloudProf) {
         setProfile(normalizeProfile(cloudProf));
+        setCloudSyncStatus('saved');
       }
     });
     return () => {
@@ -186,8 +209,10 @@ export default function App() {
   // Sync profile changes to Supabase Cloud
   useEffect(() => {
     if (!cloudUserId || !currentUser) return;
-    const timer = window.setTimeout(() => {
-      void saveCloudProfile(cloudUserId, currentUser.username, profile);
+    setCloudSyncStatus('saving');
+    const timer = window.setTimeout(async () => {
+      const ok = await saveCloudProfile(cloudUserId, currentUser.username, profile);
+      setCloudSyncStatus(ok ? 'saved' : 'error');
     }, 500);
     return () => window.clearTimeout(timer);
   }, [profile, cloudUserId, currentUser]);
@@ -200,44 +225,76 @@ export default function App() {
     const handleArenaResult = (result: ArenaResultEvent) => {
       if (result.mode === 'daily_boss') {
         const dmg = Math.max(100, Math.round(result.damageDealt));
-        const tier = dmg >= 50000 ? 4 : dmg >= 20000 ? 3 : dmg >= 8000 ? 2 : 1;
-        const gemsReward = 80 + tier * 65 + Math.min(180, Math.floor(dmg / 2000) * 10);
-        const tokensReward = 3 + tier * 2;
-        const drop = rollRelicDrop('daily_boss', tier);
+        const reward = getDailyBossReward(dmg);
+        const drop = rollRelicDrop('daily_boss', reward.tier);
         setProfile((prev) => {
-          const updated = recordDailyBossAttempt(prev, dmg, gemsReward, tokensReward);
+          const updated = recordDailyBossAttempt(prev, dmg, reward.gems, reward.tokens);
           const next = grantRelic(updated ?? prev, drop);
           profileRef.current = next;
           return next;
         });
-        showArenaToast(`🐉 จบ Daily Boss! +${gemsReward}💎 +${tokensReward}🎟️ • ดรอป ${drop.name}`);
+        setArenaResult({
+          mode: 'daily_boss',
+          won: true,
+          damageDealt: dmg,
+          gemsEarned: reward.gems,
+          tokensEarned: reward.tokens,
+          droppedRelic: drop,
+        });
       } else if (result.mode === 'endless') {
         const floor = result.floor ?? 1;
         if (result.won) {
-          const gemsReward = 35 + floor * 12;
-          const tokensReward = floor % 3 === 0 ? 3 : 1;
-          const shouldDrop = floor % 2 === 0 || Math.random() < 0.45;
+          const reward = getEndlessReward(floor);
+          const shouldDrop = reward.guaranteedDrop || Math.random() < reward.dropChance;
           const drop = shouldDrop ? rollRelicDrop('endless', floor) : null;
           setProfile((prev) => {
-            const updated = recordEndlessFloor(prev, floor, gemsReward, tokensReward);
+            const updated = recordEndlessFloor(prev, floor, reward.gems, reward.tokens);
             let next = updated ?? prev;
             if (drop) next = grantRelic(next, drop);
             profileRef.current = next;
             return next;
           });
-          showArenaToast(drop ? `🗼 เคลียร์ชั้น ${floor}! +${gemsReward}💎 +${tokensReward}🎟️ • ดรอป ${drop.name}` : `🗼 เคลียร์ชั้น ${floor}! +${gemsReward}💎 +${tokensReward}🎟️`);
+          setArenaResult({
+            mode: 'endless',
+            won: true,
+            damageDealt: Math.round(result.damageDealt),
+            floor,
+            gemsEarned: reward.gems,
+            tokensEarned: reward.tokens,
+            droppedRelic: drop,
+          });
         } else {
-          showArenaToast(`🗼 แพ้ที่ชั้น ${floor} — ลองอัปทีมหรือใส่ Relic เพิ่มแล้วท้าใหม่อีกครั้ง`);
+          setArenaResult({
+            mode: 'endless',
+            won: false,
+            damageDealt: Math.round(result.damageDealt),
+            floor,
+            gemsEarned: 0,
+            tokensEarned: 0,
+          });
         }
       } else if (result.mode === 'pvp') {
-        const gemsReward = result.won ? 45 : 10;
-        const ratingDelta = result.won ? 24 : -12;
+        const reward = getPvpReward(result.won);
+        lastPvpRef.current = {
+          rivalName: result.rivalName ?? 'Rival',
+          rivalPower: result.rivalPower ?? 500,
+          enemyElement: result.enemyElement ?? 'Dark',
+          rivalTeam: result.rivalTeam,
+        };
         setProfile((prev) => {
-          const next = recordPvpMatch(prev, result.won, gemsReward, ratingDelta);
+          const next = recordPvpMatch(prev, result.won, reward.gems, reward.ratingDelta);
           profileRef.current = next;
           return next;
         });
-        showArenaToast(result.won ? `🏆 ชนะ ${result.rivalName ?? 'คู่แข่ง'}! +${gemsReward}💎 (+${ratingDelta} RP)` : `💀 แพ้ ${result.rivalName ?? 'คู่แข่ง'} +${gemsReward}💎 (${ratingDelta} RP)`);
+        setArenaResult({
+          mode: 'pvp',
+          won: result.won,
+          damageDealt: Math.round(result.damageDealt),
+          rivalName: result.rivalName,
+          gemsEarned: reward.gems,
+          tokensEarned: 0,
+          ratingDelta: reward.ratingDelta,
+        });
       }
     };
 
@@ -511,6 +568,58 @@ export default function App() {
               title="เปิด/ปิดเสียง"
             >
               {muted ? '🔇' : '🔊'}
+            </button>
+            {cloudUserId && (
+              <span
+                title={
+                  cloudSyncStatus === 'saving'
+                    ? 'กำลังบันทึกขึ้น Cloud...'
+                    : cloudSyncStatus === 'error'
+                      ? 'บันทึก Cloud ไม่สำเร็จ (เก็บในเครื่องแล้ว)'
+                      : 'บันทึก Cloud ล่าสุดแล้ว'
+                }
+                style={{
+                  fontSize: '11px',
+                  padding: '2px 5px',
+                  borderRadius: '6px',
+                  background: '#1f1b2e',
+                  border: `1px solid ${
+                    cloudSyncStatus === 'error'
+                      ? '#e8424e'
+                      : cloudSyncStatus === 'saving'
+                        ? '#ffce60'
+                        : '#58d68d'
+                  }`,
+                }}
+              >
+                {cloudSyncStatus === 'saving' ? '☁️…' : cloudSyncStatus === 'error' ? '⚠️' : '☁️✓'}
+              </span>
+            )}
+            <button
+              className="pixel-btn"
+              style={{ background: '#3a3452', padding: '4px 7px', fontSize: '11px', borderRadius: '8px', position: 'relative' }}
+              onClick={() => setShowMail(true)}
+              title="กล่องจดหมาย & ของชดเชย"
+            >
+              📬
+              {unreadMailCount > 0 && (
+                <span
+                  style={{
+                    position: 'absolute',
+                    top: '-4px',
+                    right: '-4px',
+                    background: '#e8424e',
+                    color: '#fff',
+                    fontSize: '9px',
+                    fontWeight: 900,
+                    padding: '0 4px',
+                    borderRadius: '8px',
+                    border: '1px solid #0a0810',
+                  }}
+                >
+                  {unreadMailCount}
+                </span>
+              )}
             </button>
             <button
               className="pixel-btn"
@@ -1501,6 +1610,26 @@ export default function App() {
           onUnequipRelic={(slot) => {
             setProfile((prev) => unequipRelic(prev, slot));
           }}
+          onToggleLockRelic={(uid) => {
+            setProfile((prev) => toggleLockRelic(prev, uid));
+          }}
+          onUpgradeRelic={(uid) => {
+            const res = upgradeRelic(profileRef.current, uid);
+            if (!res) return null;
+            profileRef.current = res.profile;
+            setProfile(res.profile);
+            return { newLevel: res.newLevel };
+          }}
+          onAutoEquipRelics={() => {
+            setProfile((prev) => autoEquipBestRelics(prev));
+          }}
+          onSalvageRelicsBulk={(maxRarity) => {
+            const res = salvageRelicsByRarity(profileRef.current, maxRarity);
+            if (!res) return null;
+            profileRef.current = res.profile;
+            setProfile(res.profile);
+            return { count: res.count, gemsEarned: res.gemsEarned, tokensEarned: res.tokensEarned };
+          }}
           onSalvageRelic={(uid) => {
             const res = salvageRelic(profileRef.current, uid);
             if (!res) return null;
@@ -1516,9 +1645,10 @@ export default function App() {
             setShowLobby(false);
             engineRef.current?.startEndlessFloor(floor);
           }}
-          onStartPvpBattle={(rivalName, rivalPower, enemyElement) => {
+          onStartPvpBattle={(rivalName, rivalPower, enemyElement, rivalTeam) => {
             setShowLobby(false);
-            engineRef.current?.startPvpMatch(rivalName, rivalPower, enemyElement);
+            lastPvpRef.current = { rivalName, rivalPower, enemyElement, rivalTeam };
+            engineRef.current?.startPvpMatch(rivalName, rivalPower, enemyElement, rivalTeam);
           }}
           onClaimBpTier={(tier, isPremium) => {
             const next = claimBattlePassTier(profileRef.current, tier, isPremium);
@@ -1539,6 +1669,20 @@ export default function App() {
               profileRef.current = next;
               setProfile(next);
             }
+          }}
+          onBuyGuildShopItem={(itemId, guildLevel) => {
+            const res = buyGuildShopItem(profileRef.current, itemId, guildLevel);
+            if (!res) return null;
+            profileRef.current = res.profile;
+            setProfile(res.profile);
+            return { label: res.label };
+          }}
+          onClaimDailyLogin={() => {
+            const res = claimDailyLogin(profileRef.current);
+            if (!res) return null;
+            profileRef.current = res.profile;
+            setProfile(res.profile);
+            return { day: res.day, gems: res.gems, tokens: res.tokens, relicName: res.relicName };
           }}
           onRedeemCode={(code) => {
             const res = redeemPromoCode(profile, code);
@@ -1595,6 +1739,64 @@ export default function App() {
               showArenaToast('✅ นำเข้าข้อมูลเซฟเรียบร้อยแล้ว');
             }}
             onClose={() => setShowSettings(false)}
+          />
+        </Suspense>
+      )}
+
+      {showMail && (
+        <Suspense fallback={null}>
+          <MailModal
+            profile={profile}
+            onClaimMail={(mailId) => {
+              const res = claimMailItem(profileRef.current, mailId);
+              if (!res) return null;
+              profileRef.current = res.profile;
+              setProfile(res.profile);
+              return { gems: res.gems, tokens: res.tokens, relicName: res.relicName };
+            }}
+            onClose={() => setShowMail(false)}
+          />
+        </Suspense>
+      )}
+
+      {arenaResult && (
+        <Suspense fallback={null}>
+          <ArenaResultModal
+            summary={arenaResult}
+            nextActionLabel={
+              arenaResult.mode === 'endless'
+                ? arenaResult.won
+                  ? `ลุยชั้น ${(arenaResult.floor ?? 1) + 1} ต่อ`
+                  : `ท้าชั้น ${arenaResult.floor ?? 1} อีกครั้ง`
+                : arenaResult.mode === 'pvp' && lastPvpRef.current
+                  ? 'ท้าดวลซ้ำ'
+                  : undefined
+            }
+            onNextAction={
+              arenaResult.mode === 'endless'
+                ? () => {
+                    const nextFloor = arenaResult.won
+                      ? (arenaResult.floor ?? 1) + 1
+                      : arenaResult.floor ?? 1;
+                    setArenaResult(null);
+                    engineRef.current?.startEndlessFloor(nextFloor);
+                  }
+                : arenaResult.mode === 'pvp' && lastPvpRef.current
+                  ? () => {
+                      const prev = lastPvpRef.current;
+                      setArenaResult(null);
+                      if (prev) {
+                        engineRef.current?.startPvpMatch(
+                          prev.rivalName,
+                          prev.rivalPower,
+                          prev.enemyElement ?? 'Dark',
+                          prev.rivalTeam
+                        );
+                      }
+                    }
+                  : undefined
+            }
+            onClose={() => setArenaResult(null)}
           />
         </Suspense>
       )}
