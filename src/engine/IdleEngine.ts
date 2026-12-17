@@ -1341,8 +1341,14 @@ export class IdleEngine {
     if (spawnedCount < this.subWaveTarget) {
       this.spawnTimer -= dt;
       if (this.spawnTimer <= 0) {
-        this.spawnEnemy(this.subWave === 5);
-        this.spawnTimer = this.subWave === 5 ? 99 : Math.max(0.45, 1.05 - this.stage * 0.015);
+        const shouldSpawnBoss = this.mode === 'endless' ? false : this.subWave === 5;
+        this.spawnEnemy(shouldSpawnBoss);
+        this.spawnTimer =
+          this.mode === 'endless'
+            ? 0.55
+            : this.subWave === 5
+              ? 99
+              : Math.max(0.45, 1.05 - this.stage * 0.015);
       }
     }
 
