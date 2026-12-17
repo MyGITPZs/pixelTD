@@ -21,6 +21,7 @@ import {
   InstantRerollResult,
   MAX_STARS,
   PITY_THRESHOLD,
+  DAILY_BOSS_MAX_ATTEMPTS,
   SummonCount,
   UNLOCK_3X_GEMS,
 } from '../store/playerStore';
@@ -70,6 +71,10 @@ interface LobbyModalProps {
   onRecordPvp: (won: boolean, gemsReward: number, ratingDelta: number) => void;
   onClaimBpTier: (tier: number, isPremium?: boolean) => void;
   onClaimAllBp: () => void;
+  onRecordDailyBoss: (damage: number, gemsReward: number, tokensReward: number) => void;
+  onRecordEndlessFloor: (floor: number, gemsReward: number, tokensReward: number) => void;
+  onCreateOrRenameGuild: (name: string) => void;
+  onGuildCheckIn: () => void;
   onRedeemCode: (code: string) => { message: string; ok: boolean };
 }
 
@@ -79,6 +84,7 @@ export type LobbyTab =
   | 'traits'
   | 'battlepass'
   | 'shop'
+  | 'events'
   | 'pvp'
   | 'missions'
   | 'achievements'
@@ -113,6 +119,10 @@ export function LobbyModal({
   onRecordPvp,
   onClaimBpTier,
   onClaimAllBp,
+  onRecordDailyBoss,
+  onRecordEndlessFloor,
+  onCreateOrRenameGuild,
+  onGuildCheckIn,
   onRedeemCode,
 }: LobbyModalProps) {
   const normalizeTab = (t: LobbyTab): LobbyTab => (t === 'achievements' ? 'missions' : t);
@@ -139,6 +149,16 @@ export function LobbyModal({
   const [codeFeedback, setCodeFeedback] = useState<{ message: string; ok: boolean } | null>(null);
   const [traitTargetUid, setTraitTargetUid] = useState<string | null>(null);
   const [globalLeaderboard, setGlobalLeaderboard] = useState<CloudLeaderboardRow[]>([]);
+  const [invSearch, setInvSearch] = useState('');
+  const [invRarity, setInvRarity] = useState<'ALL' | Rarity>('ALL');
+  const [invElement, setInvElement] = useState<'ALL' | ElementType>('ALL');
+  const [invShinyOnly, setInvShinyOnly] = useState(false);
+  const [invLockedOnly, setInvLockedOnly] = useState(false);
+  const [guildNameInput, setGuildNameInput] = useState('');
+  const [eventLog, setEventLog] = useState<string | null>(null);
+  const [endlessFloorInput, setEndlessFloorInput] = useState<number>(() =>
+    Math.max(1, (profile.bestInfiniteWave ?? 0) + 1)
+  );
 
   useEffect(() => {
     setTab(normalizeTab(initialTab));
@@ -303,6 +323,13 @@ export function LobbyModal({
               onClick={() => setTab('shop')}
             >
               🛒 SHOP
+            </button>
+            <button
+              className="pixel-btn"
+              style={{ background: tab === 'events' ? '#ff7043' : '#3a3452' }}
+              onClick={() => setTab('events')}
+            >
+              🏰 RAID / GUILD
             </button>
             <button
               className="pixel-btn"
@@ -712,6 +739,116 @@ export function LobbyModal({
               </div>
             </div>
 
+            {/* Search & Filter Bar */}
+            <div
+              style={{
+                display: 'flex',
+                alignItems: 'center',
+                justifyContent: 'space-between',
+                flexWrap: 'wrap',
+                gap: '6px',
+                background: '#161320',
+                padding: '7px 10px',
+                border: '2px solid #0a0810',
+              }}
+            >
+              <div style={{ display: 'flex', alignItems: 'center', gap: '6px', flexWrap: 'wrap', flex: 1, minWidth: '200px' }}>
+                <input
+                  value={invSearch}
+                  onChange={(e) => setInvSearch(e.target.value)}
+                  placeholder="🔍 ค้นหาชื่อตัวละคร..."
+                  style={{
+                    minWidth: '140px',
+                    flex: '1 1 140px',
+                    maxWidth: '210px',
+                    background: 'var(--panel-light)',
+                    color: '#fff',
+                    border: '2px solid #0a0810',
+                    padding: '3px 7px',
+                    fontSize: '11px',
+                    fontFamily: 'inherit',
+                  }}
+                />
+                {(['ALL', 'Secret', 'Mythic', 'Epic', 'Rare'] as const).map((r) => (
+                  <button
+                    key={r}
+                    className="pixel-btn"
+                    onClick={() => setInvRarity(r)}
+                    style={{
+                      padding: '2px 7px',
+                      fontSize: '10px',
+                      background: invRarity === r ? (r === 'ALL' ? '#468cff' : '#2d2742') : '#1c172b',
+                      borderColor: r === 'ALL' ? '#0a0810' : RARITY_COLORS[r],
+                      color: r === 'ALL' ? '#fff' : RARITY_COLORS[r],
+                    }}
+                  >
+                    {r}
+                  </button>
+                ))}
+              </div>
+
+              <div style={{ display: 'flex', alignItems: 'center', gap: '6px', flexWrap: 'wrap' }}>
+                <select
+                  value={invElement}
+                  onChange={(e) => setInvElement(e.target.value as 'ALL' | ElementType)}
+                  style={{
+                    background: 'var(--panel-light)',
+                    color: '#fff',
+                    border: '2px solid #0a0810',
+                    padding: '3px 6px',
+                    fontSize: '11px',
+                    fontFamily: 'inherit',
+                  }}
+                >
+                  <option value="ALL">ทุกธาตุ</option>
+                  {(['Fire', 'Water', 'Wind', 'Thunder', 'Light', 'Dark'] as ElementType[]).map((el) => (
+                    <option key={el} value={el}>{el}</option>
+                  ))}
+                </select>
+                <button
+                  className="pixel-btn"
+                  onClick={() => setInvShinyOnly((v) => !v)}
+                  style={{
+                    padding: '2px 7px',
+                    fontSize: '10px',
+                    background: invShinyOnly ? '#7df9ff' : '#262038',
+                    color: invShinyOnly ? '#0a0810' : '#fff',
+                    textShadow: invShinyOnly ? 'none' : undefined,
+                  }}
+                >
+                  ✦ Shiny
+                </button>
+                <button
+                  className="pixel-btn"
+                  onClick={() => setInvLockedOnly((v) => !v)}
+                  style={{
+                    padding: '2px 7px',
+                    fontSize: '10px',
+                    background: invLockedOnly ? '#ffce60' : '#262038',
+                    color: invLockedOnly ? '#0a0810' : '#fff',
+                    textShadow: invLockedOnly ? 'none' : undefined,
+                  }}
+                >
+                  🔒 Locked
+                </button>
+                {(invSearch || invRarity !== 'ALL' || invElement !== 'ALL' || invShinyOnly || invLockedOnly) && (
+                  <button
+                    className="pixel-btn"
+                    onClick={() => {
+                      setInvSearch('');
+                      setInvRarity('ALL');
+                      setInvElement('ALL');
+                      setInvShinyOnly(false);
+                      setInvLockedOnly(false);
+                    }}
+                    style={{ padding: '2px 7px', fontSize: '10px', background: '#574e75' }}
+                  >
+                    ล้างตัวกรอง
+                  </button>
+                )}
+              </div>
+            </div>
+
             <div
               style={{
                 display: 'grid',
@@ -719,7 +856,28 @@ export function LobbyModal({
                 gap: '8px',
               }}
             >
-              {sortedInventory.map((unit) => {
+              {sortedInventory
+                .filter((unit) => {
+                  const cfg = UNIT_MAP[unit.configId];
+                  if (!cfg) return false;
+                  if (invRarity !== 'ALL' && cfg.rarity !== invRarity) return false;
+                  if (invElement !== 'ALL' && cfg.element !== invElement) return false;
+                  if (invShinyOnly && !unit.shiny) return false;
+                  if (invLockedOnly && !unit.locked) return false;
+                  if (invSearch.trim()) {
+                    const q = invSearch.trim().toLowerCase();
+                    const traitName = TRAIT_MAP[unit.trait]?.name.toLowerCase() ?? '';
+                    if (
+                      !cfg.name.toLowerCase().includes(q) &&
+                      !cfg.element.toLowerCase().includes(q) &&
+                      !traitName.includes(q)
+                    ) {
+                      return false;
+                    }
+                  }
+                  return true;
+                })
+                .map((unit) => {
                 const cfg = UNIT_MAP[unit.configId];
                 if (!cfg) return null;
                 const trait = TRAIT_MAP[unit.trait];
@@ -1335,6 +1493,225 @@ export function LobbyModal({
                 );
               })}
             </div>
+          </div>
+        )}
+
+        {tab === 'events' && (
+          <div style={{ display: 'flex', flexDirection: 'column', gap: '12px', overflowY: 'auto' }}>
+            {(() => {
+              const today = new Date().toISOString().slice(0, 10);
+              const dailyBoss = profile.dailyBoss ?? { date: today, attemptsUsed: 0, bestDamage: 0 };
+              const attemptsUsed = dailyBoss.date === today ? dailyBoss.attemptsUsed : 0;
+              const attemptsLeft = Math.max(0, DAILY_BOSS_MAX_ATTEMPTS - attemptsUsed);
+              const guild = profile.guild ?? { name: '', level: 1, xp: 0, lastCheckInDate: '' };
+              const guildCheckedIn = guild.lastCheckInDate === today;
+              const equipped = profile.loadoutIds
+                .map((id) => profile.inventory.find((u) => u.uid === id))
+                .filter((u): u is OwnedUnit => Boolean(u));
+              const teamPower = equipped.reduce((sum, u) => {
+                const cfg = UNIT_MAP[u.configId];
+                if (!cfg) return sum;
+                const st = getUnitStatsAtLevel(cfg, 4, u.trait, u.shiny, 0, u.stars, Boolean(u.evolved), u.trait2);
+                const dps = cfg.role === 'DPS' ? st.damage / Math.max(0.25, st.cooldown) : 65;
+                return sum + Math.round(dps);
+              }, 0);
+              const bestFloor = profile.bestInfiniteWave ?? 0;
+              const currentFloor = Math.max(1, endlessFloorInput);
+              const reqPower = Math.round(280 * Math.pow(1.22, currentFloor - 1));
+              const guildNextXp = guild.level * 120;
+
+              return (
+                <>
+                  {eventLog && (
+                    <div
+                      style={{
+                        background: '#1d3326',
+                        border: '2px solid #38aa54',
+                        padding: '8px 12px',
+                        fontSize: '12px',
+                        color: '#58d68d',
+                        fontWeight: 700,
+                      }}
+                    >
+                      {eventLog}
+                    </div>
+                  )}
+
+                  <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(290px, 1fr))', gap: '10px' }}>
+                    {/* Daily Boss Card */}
+                    <div
+                      style={{
+                        background: 'linear-gradient(135deg, #3f1826 0%, #191628 100%)',
+                        border: '2px solid #ff5d47',
+                        padding: '12px',
+                        display: 'flex',
+                        flexDirection: 'column',
+                        gap: '8px',
+                      }}
+                    >
+                      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+                        <strong style={{ fontSize: '15px', color: '#ffce60' }}>🐉 DAILY BOSS RAID</strong>
+                        <span style={{ fontSize: '11px', color: attemptsLeft > 0 ? '#58d68d' : '#e8424e', fontWeight: 800 }}>
+                          รอบวันนี้: {attemptsLeft}/{DAILY_BOSS_MAX_ATTEMPTS}
+                        </span>
+                      </div>
+                      <div style={{ fontSize: '11px', color: '#d0cae8', lineHeight: 1.5 }}>
+                        พลังทีมของคุณ: <strong style={{ color: '#7df9ff' }}>{teamPower.toLocaleString()} PWR</strong><br />
+                        ดาเมจสูงสุดวันนี้: <strong style={{ color: '#ffce60' }}>{(dailyBoss.date === today ? dailyBoss.bestDamage : 0).toLocaleString()}</strong>
+                      </div>
+                      <button
+                        className="pixel-btn"
+                        disabled={attemptsLeft <= 0 || equipped.length === 0}
+                        style={{ background: attemptsLeft > 0 ? '#e8424e' : '#3a3452', padding: '8px', fontSize: '12px' }}
+                        onClick={() => {
+                          const dmg = Math.round(teamPower * 28 * (0.9 + Math.random() * 0.25));
+                          const gemsReward = Math.min(1200, Math.max(80, Math.round(dmg / 90)));
+                          const tokensReward = Math.min(25, Math.max(2, Math.floor(dmg / 1500)));
+                          onRecordDailyBoss(dmg, gemsReward, tokensReward);
+                          sfx.playSummon(true);
+                          setEventLog(`🐉 Daily Boss: ทำดาเมจได้ ${dmg.toLocaleString()}! รับ +${gemsReward}💎 และ +${tokensReward} Trait Tokens`);
+                        }}
+                      >
+                        {attemptsLeft > 0 ? '⚔️ ท้าทาย Daily Boss' : 'ครบโควต้าวันนี้แล้ว'}
+                      </button>
+                    </div>
+
+                    {/* Endless Dungeon Card */}
+                    <div
+                      style={{
+                        background: 'linear-gradient(135deg, #1b2242 0%, #191628 100%)',
+                        border: '2px solid #7df9ff',
+                        padding: '12px',
+                        display: 'flex',
+                        flexDirection: 'column',
+                        gap: '8px',
+                      }}
+                    >
+                      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+                        <strong style={{ fontSize: '15px', color: '#7df9ff' }}>🗼 ENDLESS DUNGEON</strong>
+                        <span style={{ fontSize: '11px', color: '#ffce60', fontWeight: 800 }}>
+                          สูงสุด: ชั้น {bestFloor}
+                        </span>
+                      </div>
+                      <div style={{ fontSize: '11px', color: '#d0cae8', lineHeight: 1.5 }}>
+                        ชั้นที่เลือก: <strong style={{ color: '#fff' }}>ชั้น {currentFloor}</strong> (พลังแนะนำ ~{reqPower.toLocaleString()} PWR)<br />
+                        รางวัลเคลียร์: +{60 + currentFloor * 15}💎 • +{currentFloor % 5 === 0 ? 5 : 2} Trait Tokens
+                      </div>
+                      <div style={{ display: 'flex', gap: '6px' }}>
+                        <input
+                          type="number"
+                          min={1}
+                          max={bestFloor + 1}
+                          value={currentFloor}
+                          onChange={(e) => setEndlessFloorInput(Math.max(1, Math.min(bestFloor + 1, Number(e.target.value) || 1)))}
+                          style={{
+                            width: '72px',
+                            background: '#161320',
+                            color: '#fff',
+                            border: '2px solid #0a0810',
+                            padding: '4px 6px',
+                            fontSize: '12px',
+                            fontFamily: 'inherit',
+                          }}
+                        />
+                        <button
+                          className="pixel-btn"
+                          disabled={equipped.length === 0}
+                          style={{ flex: 1, background: '#468cff', padding: '8px', fontSize: '12px' }}
+                          onClick={() => {
+                            const powerRatio = teamPower / Math.max(1, reqPower);
+                            const won = powerRatio >= 0.85;
+                            if (won) {
+                              const gemsReward = 60 + currentFloor * 15;
+                              const tokensReward = currentFloor % 5 === 0 ? 5 : 2;
+                              onRecordEndlessFloor(currentFloor, gemsReward, tokensReward);
+                              sfx.playSummon(currentFloor % 5 === 0);
+                              setEventLog(`🗼 เคลียร์ Endless ชั้น ${currentFloor} สำเร็จ! รับ +${gemsReward}💎 และ +${tokensReward} Tokens`);
+                              setEndlessFloorInput(currentFloor + 1);
+                            } else {
+                              setEventLog(`🗼 พลังทีมยังไม่พอสำหรับชั้น ${currentFloor} (${teamPower.toLocaleString()} / ${reqPower.toLocaleString()} PWR) — อัปเกรดทีมหรือลองชั้นที่ต่ำกว่า`);
+                            }
+                          }}
+                        >
+                          ⚔️ ลุยชั้น {currentFloor}
+                        </button>
+                      </div>
+                    </div>
+                  </div>
+
+                  {/* Guild Card */}
+                  <div
+                    style={{
+                      background: 'linear-gradient(135deg, #2b2140 0%, #161320 100%)',
+                      border: '2px solid #ffce60',
+                      padding: '12px',
+                      display: 'flex',
+                      flexDirection: 'column',
+                      gap: '10px',
+                    }}
+                  >
+                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '8px' }}>
+                      <div>
+                        <strong style={{ fontSize: '15px', color: '#ffce60' }}>
+                          🛡️ GUILD: {guild.name || 'ยังไม่ได้สร้าง/ตั้งชื่อกิลด์'}
+                        </strong>
+                        <div style={{ fontSize: '11px', color: '#d0cae8', marginTop: '2px' }}>
+                          Level <strong style={{ color: '#58d68d' }}>{guild.level}</strong> • XP: {guild.xp}/{guildNextXp}
+                        </div>
+                      </div>
+                      <button
+                        className="pixel-btn"
+                        disabled={guildCheckedIn || !guild.name}
+                        style={{
+                          background: !guild.name ? '#3a3452' : guildCheckedIn ? '#3a3452' : '#38aa54',
+                          padding: '7px 12px',
+                          fontSize: '11px',
+                        }}
+                        onClick={() => {
+                          onGuildCheckIn();
+                          sfx.playUpgrade();
+                          setEventLog(`🛡️ เช็กอินกิลด์ "${guild.name}" สำเร็จ! รับโบนัสเพชรและ Trait Tokens`);
+                        }}
+                      >
+                        {!guild.name ? 'ตั้งชื่อกิลด์ก่อน' : guildCheckedIn ? 'เช็กอินวันนี้แล้ว ✓' : '📅 เช็กอินกิลด์รายวัน'}
+                      </button>
+                    </div>
+                    <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap' }}>
+                      <input
+                        value={guildNameInput}
+                        onChange={(e) => setGuildNameInput(e.target.value)}
+                        placeholder={guild.name ? 'เปลี่ยนชื่อกิลด์...' : 'ตั้งชื่อกิลด์ของคุณ...'}
+                        maxLength={24}
+                        style={{
+                          flex: '1 1 180px',
+                          background: '#161320',
+                          color: '#fff',
+                          border: '2px solid #0a0810',
+                          padding: '6px 10px',
+                          fontSize: '12px',
+                          fontFamily: 'inherit',
+                        }}
+                      />
+                      <button
+                        className="pixel-btn"
+                        disabled={!guildNameInput.trim()}
+                        style={{ background: '#9b59b6', padding: '6px 12px', fontSize: '11px' }}
+                        onClick={() => {
+                          onCreateOrRenameGuild(guildNameInput);
+                          setEventLog(`🛡️ บันทึกชื่อกิลด์ "${guildNameInput.trim()}" เรียบร้อย!`);
+                          setGuildNameInput('');
+                        }}
+                      >
+                        {guild.name ? 'เปลี่ยนชื่อกิลด์' : 'สร้างกิลด์'}
+                      </button>
+                    </div>
+                    <div style={{ fontSize: '10px', color: 'var(--muted)' }}>
+                      *โหมดกิลด์และอีเวนต์จะบันทึกในเครื่องและซิงค์ขึ้น Cloud อัตโนมัติเมื่อเข้าสู่ระบบ
+                    </div>
+                  </div>
+                </>
+              );
+            })()}
           </div>
         )}
 

@@ -150,6 +150,19 @@ export interface DailyProgress {
   claimedIds: string[];
 }
 
+export interface DailyBossState {
+  date: string;
+  attemptsUsed: number;
+  bestDamage: number;
+}
+
+export interface GuildState {
+  name: string;
+  level: number;
+  xp: number;
+  lastCheckInDate: string;
+}
+
 export interface PlayerProfile {
   gems: number;
   traitTokens: number;
@@ -175,6 +188,8 @@ export interface PlayerProfile {
   pvpWins: number;
   pvpRating: number;
   daily: DailyProgress;
+  dailyBoss?: DailyBossState;
+  guild?: GuildState;
   inventory: OwnedUnit[];
   loadoutIds: string[]; // max 4 owned unit uids
 }

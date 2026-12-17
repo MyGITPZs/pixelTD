@@ -174,6 +174,11 @@ export function createStarterProfile(): PlayerProfile {
       upgrades: 0,
       claimedIds: [],
     },
+    dailyBoss: {
+      date: todayKey(),
+      attemptsUsed: 0,
+      bestDamage: 0,
+    },
     inventory: starterUnits,
     loadoutIds: starterUnits.map((u) => u.uid),
   };
@@ -243,6 +248,11 @@ export function normalizeProfile(parsed: Partial<PlayerProfile> | null | undefin
     pvpWins: parsed.pvpWins ?? 0,
     pvpRating: parsed.pvpRating ?? 1000,
     daily,
+    dailyBoss:
+      parsed.dailyBoss && parsed.dailyBoss.date === today
+        ? parsed.dailyBoss
+        : { date: today, attemptsUsed: 0, bestDamage: parsed.dailyBoss?.bestDamage ?? 0 },
+    guild: parsed.guild,
     inventory,
     loadoutIds,
   };
@@ -1135,4 +1145,108 @@ export function getClaimableCounts(profile: PlayerProfile) {
     indexCount,
     total: bpCount + missionsTabCount + indexCount,
   };
+}
+
+export const DAILY_BOSS_MAX_ATTEMPTS = 3;
+
+export function recordDailyBossAttempt(
+  profile: PlayerProfile,
+  damage: number,
+  gemsReward: number,
+  tokensReward: number
+): PlayerProfile | null {
+  const today = todayKey();
+  const current =
+    profile.dailyBoss && profile.dailyBoss.date === today
+      ? profile.dailyBoss
+      : { date: today, attemptsUsed: 0, bestDamage: profile.dailyBoss?.bestDamage ?? 0 };
+  if (current.attemptsUsed >= DAILY_BOSS_MAX_ATTEMPTS) return null;
+
+  const guildMult = profile.guild ? 1 + Math.min(0.5, (profile.guild.level - 1) * 0.05) : 1;
+  const finalGems = Math.round(gemsReward * guildMult);
+
+  const nextProfile: PlayerProfile = {
+    ...profile,
+    gems: profile.gems + finalGems,
+    traitTokens: profile.traitTokens + tokensReward,
+    xp: profile.xp + 60,
+    bpXp: profile.bpXp + 80,
+    dailyBoss: {
+      date: today,
+      attemptsUsed: current.attemptsUsed + 1,
+      bestDamage: Math.max(current.bestDamage, Math.round(damage)),
+    },
+  };
+  saveProfile(nextProfile);
+  return nextProfile;
+}
+
+export function recordEndlessFloor(
+  profile: PlayerProfile,
+  floor: number,
+  gemsReward: number,
+  tokensReward: number
+): PlayerProfile {
+  const guildMult = profile.guild ? 1 + Math.min(0.5, (profile.guild.level - 1) * 0.05) : 1;
+  const finalGems = Math.round(gemsReward * guildMult);
+
+  const nextProfile: PlayerProfile = {
+    ...profile,
+    gems: profile.gems + finalGems,
+    traitTokens: profile.traitTokens + tokensReward,
+    bestTowerWave: Math.max(profile.bestTowerWave, floor),
+    bestInfiniteWave: Math.max(profile.bestInfiniteWave, floor),
+    xp: profile.xp + 30 + floor * 2,
+    bpXp: profile.bpXp + 35 + floor * 3,
+  };
+  saveProfile(nextProfile);
+  return nextProfile;
+}
+
+export function createOrRenameGuild(profile: PlayerProfile, rawName: string): PlayerProfile {
+  const cleanName = rawName.trim().slice(0, 24) || 'Pixel Knights';
+  const prev = profile.guild;
+  const nextProfile: PlayerProfile = {
+    ...profile,
+    guild: {
+      name: cleanName,
+      level: prev?.level ?? 1,
+      xp: prev?.xp ?? 0,
+      lastCheckInDate: prev?.lastCheckInDate ?? '',
+    },
+  };
+  saveProfile(nextProfile);
+  return nextProfile;
+}
+
+export function claimGuildCheckIn(profile: PlayerProfile): PlayerProfile | null {
+  if (!profile.guild) return null;
+  const today = todayKey();
+  if (profile.guild.lastCheckInDate === today) return null;
+
+  let nextXp = profile.guild.xp + 50;
+  let nextLevel = profile.guild.level;
+  const needed = nextLevel * 100;
+  if (nextXp >= needed) {
+    nextXp -= needed;
+    nextLevel += 1;
+  }
+
+  const rewardGems = 60 + nextLevel * 15;
+  const rewardTokens = 2 + Math.floor(nextLevel / 3);
+
+  const nextProfile: PlayerProfile = {
+    ...profile,
+    gems: profile.gems + rewardGems,
+    traitTokens: profile.traitTokens + rewardTokens,
+    bpXp: profile.bpXp + 50,
+    guild: {
+      ...profile.guild,
+      level: nextLevel,
+      xp: nextXp,
+      lastCheckInDate: today,
+    },
+  };
+  saveProfile(nextProfile);
+  return nextProfile;
 }

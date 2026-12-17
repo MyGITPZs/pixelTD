@@ -178,16 +178,16 @@ export function getEnemySpriteUrl(configId: string): string {
 }
 
 const IDLE_MAP_FILES: Record<string, string> = {
-  pixel_valley: 'Starlit Countryside Castle Path.png',
-  magma_core: 'Volcanic Lava Cavern Battlefield.png',
-  frost_pass: 'Aurora Over the Frozen Fortress.png',
-  shadow_citadel: 'Shadow Citadel Twilight Path.jpg',
-  celestial_ruins: 'Celestial Sky Temple Ruins.jpg',
+  pixel_valley: 'pixel_valley.png',
+  magma_core: 'magma_core.png',
+  frost_pass: 'frost_pass.png',
+  shadow_citadel: 'shadow_citadel.jpg',
+  celestial_ruins: 'celestial_ruins.jpg',
 };
 
 export function getMapBackgroundUrl(mapId: string): string {
   const filename = IDLE_MAP_FILES[mapId] ?? `${mapId}.png`;
-  return encodeURI(`./maps/${filename}?v=3`);
+  return `./maps/${filename}?v=4`;
 }
 
 export function getCachedSprite(url: string): HTMLImageElement | null {

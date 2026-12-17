@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { lazy, Suspense, useEffect, useMemo, useRef, useState } from 'react';
 import { sfx } from './audio/sfx';
 import { MAPS, MAP_BY_ID } from './config/maps';
 import { getUnitSpriteUrl } from './config/sprites';
@@ -21,7 +21,9 @@ import {
   claimAllBattlePassTiers,
   claimBattlePassTier,
   claimDailyMission,
+  claimGuildCheckIn,
   claimIndexReward,
+  createOrRenameGuild,
   deleteTeamPreset,
   evolveUnit,
   fuseDuplicateUnit,
@@ -31,9 +33,12 @@ import {
   loadProfile,
   loadTeamPreset,
   normalizeProfile,
+  recordDailyBossAttempt,
+  recordEndlessFloor,
   recordPvpMatch,
   redeemPromoCode,
   rerollUnitTrait,
+  saveProfile,
   saveTeamPreset,
   sellUnits,
   summonGacha,
@@ -43,9 +48,11 @@ import {
   unlockSpeed3x,
 } from './store/playerStore';
 import { OwnedUnit, PlayerProfile } from './types/game';
-import { AdminModal } from './ui/AdminModal';
 import { AuthScreen } from './ui/AuthScreen';
-import { LobbyModal, LobbyTab } from './ui/LobbyModal';
+import type { LobbyTab } from './ui/LobbyModal';
+
+const AdminModal = lazy(() => import('./ui/AdminModal').then((m) => ({ default: m.AdminModal })));
+const LobbyModal = lazy(() => import('./ui/LobbyModal').then((m) => ({ default: m.LobbyModal })));
 import { formatCompactNumber } from './utils/format';
 
 type BottomTab = 'upgrade' | 'team' | 'dungeon' | 'summon' | 'lobby';
@@ -144,6 +151,12 @@ export default function App() {
       active = false;
     };
   }, []);
+
+  // Persist profile locally so offline/guest progress survives refreshes
+  useEffect(() => {
+    if (!currentUser) return;
+    saveProfile(profile, currentUser.username);
+  }, [profile, currentUser]);
 
   // Sync profile changes to Supabase Cloud
   useEffect(() => {
@@ -1226,7 +1239,8 @@ export default function App() {
       </div>
 
       {showLobby && (
-        <LobbyModal
+        <Suspense fallback={null}>
+          <LobbyModal
           profile={profile}
           canEditLoadout={true}
           initialTab={lobbyTab}
@@ -1329,16 +1343,42 @@ export default function App() {
             const next = claimAllBattlePassTiers(profileRef.current);
             if (next) setProfile(next);
           }}
+          onRecordDailyBoss={(damage, gemsReward, tokensReward) => {
+            const next = recordDailyBossAttempt(profileRef.current, damage, gemsReward, tokensReward);
+            if (next) {
+              profileRef.current = next;
+              setProfile(next);
+            }
+          }}
+          onRecordEndlessFloor={(floor, gemsReward, tokensReward) => {
+            const next = recordEndlessFloor(profileRef.current, floor, gemsReward, tokensReward);
+            profileRef.current = next;
+            setProfile(next);
+          }}
+          onCreateOrRenameGuild={(name) => {
+            const next = createOrRenameGuild(profileRef.current, name);
+            profileRef.current = next;
+            setProfile(next);
+          }}
+          onGuildCheckIn={() => {
+            const next = claimGuildCheckIn(profileRef.current);
+            if (next) {
+              profileRef.current = next;
+              setProfile(next);
+            }
+          }}
           onRedeemCode={(code) => {
             const res = redeemPromoCode(profile, code);
             if (res.ok) setProfile(res.profile);
             return { message: res.message, ok: res.ok };
           }}
-        />
+          />
+        </Suspense>
       )}
 
       {showAdmin && currentUser.role === 'admin' && (
-        <AdminModal
+        <Suspense fallback={null}>
+          <AdminModal
           currentUsername={currentUser.username}
           onProfileUpdated={(next) => setProfile(next)}
           onAddMatchGold={(amount) => {
@@ -1360,7 +1400,8 @@ export default function App() {
             }
           }}
           onClose={() => setShowAdmin(false)}
-        />
+          />
+        </Suspense>
       )}
     </div>
   );
